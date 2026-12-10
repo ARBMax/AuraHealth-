@@ -212,9 +212,28 @@ export const handleUserMessageForAura = async (rawInput: string, actions: AuraAp
     // Fall back cleanly to local live telemetry brain
   }
 
-  // 6. Instant local live-telemetry intelligence fallback
+  // 6. Instant local live-telemetry & identity intelligence fallback
   let localReply = '';
-  if (lower.includes('ambulance') || lower.includes('ems') || lower.includes('inbound') || lower.includes('eta')) {
+  if (
+    lower.includes('what is aurahealth') ||
+    lower.includes('explain aurahealth') ||
+    lower.includes('about aurahealth') ||
+    lower.includes('what is this app') ||
+    lower.includes('what is this site')
+  ) {
+    localReply =
+      'AuraHealth is an autonomous hospital operations and pre-hospital E M S coordination platform. It connects live incoming ambulance dispatches with emergency trauma bays, ICU and isolation bed capacity, blood bank reserves, and specialist doctor allocation in real time.';
+  } else if (
+    lower.includes('what is aura') ||
+    lower.includes('who are you') ||
+    lower.includes('who is aura') ||
+    lower.includes('about yourself') ||
+    lower.includes('introduce yourself') ||
+    lower.includes('what can you do')
+  ) {
+    localReply =
+      'I am AURA, the autonomous A I operations core inside AuraHealth. I continuously monitor incoming E M S ambulances, automatically mobilize trauma bays and specialist doctors, balance ICU and isolation beds, replenish critical blood reserves, and speak with you in real time across every tab.';
+  } else if (lower.includes('ambulance') || lower.includes('ems') || lower.includes('inbound') || lower.includes('eta')) {
     localReply =
       ctx.inbound.length > 0
         ? `There ${ctx.inbound.length === 1 ? 'is 1 inbound ambulance' : `are ${ctx.inbound.length} inbound ambulances`}. ${ctx.inbound[0].callSign} has an E T A of ${ctx.inbound[0].etaMins} minutes for ${ctx.inbound[0].patientSummary.chiefComplaint}. I have mobilized ${ctx.inbound[0].requiredResources.destinationBay} and assigned ${ctx.inbound[0].requiredResources.assignedDoctorName || 'the trauma lead'}.`
