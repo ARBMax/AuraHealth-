@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ActiveTab } from './types/aura';
 import { Navbar } from './components/Navbar';
 import { SystemArchitectureView } from './components/SystemArchitectureView';
@@ -6,12 +6,55 @@ import { PatientOperationsView } from './components/PatientOperationsView';
 import { CommandCenterView } from './components/CommandCenterView';
 import { AmbulanceDispatchView } from './components/AmbulanceDispatchView';
 import { DoctorAllocationView } from './components/DoctorAllocationView';
+import { AuraAssistantView } from './components/AuraAssistantView';
 import { systemArchitectureData } from './data/systemSpecs';
+import { initAuraVoiceUnlock, setAuraUtteranceHandler, speakAsAura } from './utils/auraVoice';
+import { handleUserMessageForAura } from './utils/auraBrain';
+import { fetchRemoteAmbulances, loadAmbulanceDispatches, saveAmbulanceDispatches } from './utils/ambulanceStorage';
+import { autoHandleDispatchesWithJarvis } from './utils/jarvisEngine';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('command_center');
   const [copied, setCopied] = useState<boolean>(false);
   const [isDark, setIsDark] = useState<boolean>(true);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+  }, [isDark]);
+
+  useEffect(() => {
+    const cleanup = initAuraVoiceUnlock();
+    setAuraUtteranceHandler((spokenText) => {
+      void handleUserMessageForAura(spokenText, {
+        setActiveTab,
+        setIsDark,
+      });
+    });
+
+    speakAsAura(
+      'AURA core online. I have balanced ICU and isolation beds, matched all on-duty specialists, and I am monitoring the E M S corridor.'
+    );
+
+    // Persistent global AURA EMS monitor so AURA keeps acting & speaking across all tabs
+    const runGlobalMonitor = async () => {
+      const remote = await fetchRemoteAmbulances();
+      const source = remote ?? loadAmbulanceDispatches();
+      const { updated, changed } = autoHandleDispatchesWithJarvis(source);
+      if (changed) {
+        saveAmbulanceDispatches(updated);
+      } else if (remote && JSON.stringify(remote) !== JSON.stringify(loadAmbulanceDispatches())) {
+        saveAmbulanceDispatches(remote);
+      }
+    };
+
+    void runGlobalMonitor();
+    const pollId = window.setInterval(() => void runGlobalMonitor(), 1500);
+
+    return () => {
+      cleanup();
+      window.clearInterval(pollId);
+    };
+  }, []);
 
   // Compile clinical system architecture specifications in Markdown
   const handleCopyAll = () => {
@@ -79,8 +122,8 @@ export default function App() {
   };
 
   return (
-    <div className={`min-h-screen flex flex-col transition-colors ${
-      isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
+    <div className={`min-h-screen flex flex-col transition-colors duration-300 ${
+      isDark ? 'aura-canvas-dark text-slate-100' : 'aura-canvas-light text-slate-900'
     }`}>
       {/* Enterprise Top Navigation Bar */}
       <Navbar
@@ -100,6 +143,7 @@ export default function App() {
             isDark={isDark} 
             onNavigateToAmbulances={() => setActiveTab('ambulances')}
             onNavigateToDoctors={() => setActiveTab('doctors')}
+            onNavigateToTab={(tab) => setActiveTab(tab)}
           />
         )}
         {activeTab === 'ambulances' && (
@@ -109,19 +153,20 @@ export default function App() {
           <PatientOperationsView 
             isDark={isDark} 
             activeSubTab="resources" 
-            onSubTabChange={(tab) => setActiveTab(tab)} 
+            onSubTabChange={(tab) => setActiveTab(tab as ActiveTab)} 
           />
         )}
         {activeTab === 'doctors' && (
           <DoctorAllocationView isDark={isDark} />
         )}
-        {activeTab === 'triage' && (
-          <PatientOperationsView 
-            isDark={isDark} 
-            activeSubTab="triage" 
-            onSubTabChange={(tab) => setActiveTab(tab)} 
+        {activeTab === 'aura' && (
+          <AuraAssistantView
+            isDark={isDark}
+            onNavigateToTab={(tab) => setActiveTab(tab)}
+            onToggleDark={(dark) => setIsDark(dark)}
           />
         )}
+
         {activeTab === 'specs' && (
           <SystemArchitectureView isDark={isDark} />
         )}
@@ -129,23 +174,24 @@ export default function App() {
 
       {/* Production Clinical Footer */}
       <footer className={`border-t px-6 py-6 text-xs font-mono transition-colors ${
-        isDark ? 'bg-slate-950 border-slate-900 text-slate-500' : 'bg-white border-slate-200 text-slate-500'
+        isDark ? 'bg-[#060A12]/80 border-slate-800/70 text-slate-500' : 'bg-white/80 border-slate-200/80 text-slate-500'
       }`}>
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>AuraHealth OS</span>
+            <span className="h-2 w-2 rounded-full bg-teal-500" />
+            <span className={`font-semibold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>AuraHealth OS</span>
             <span aria-hidden="true">·</span>
-            <span>Hospital Operations, Resource Management & Pre-Hospital EMS Platform</span>
+            <span>Hospital Operations & Pre-Hospital EMS Platform</span>
             <span aria-hidden="true">·</span>
-            <span>v3.4 Production</span>
+            <span className="text-teal-600 dark:text-teal-400">v3.4</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 text-[11px]">
             <span>EMS Telematics</span>
-            <span>/</span>
+            <span className="text-slate-600">/</span>
             <span>MILP Bed Matrix</span>
-            <span>/</span>
+            <span className="text-slate-600">/</span>
             <span>Physician Allocation</span>
-            <span>/</span>
+            <span className="text-slate-600">/</span>
             <span>Blood Reserves</span>
           </div>
         </div>

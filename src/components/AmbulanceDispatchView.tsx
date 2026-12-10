@@ -1,9 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { AmbulanceDispatch } from '../types/aura';
 import { AmbulanceTelemetry } from './AmbulanceTelemetry';
-import { loadAmbulanceDispatches, saveAmbulanceDispatches } from '../utils/ambulanceStorage';
+import {
+  loadAmbulanceDispatches,
+  saveAmbulanceDispatches,
+  fetchRemoteAmbulances,
+  postRemoteAmbulance,
+  patchRemoteAmbulance,
+  deleteRemoteAmbulance,
+} from '../utils/ambulanceStorage';
 import { initialDoctors } from '../data/mockDoctorData';
-import { Truck, Clock, MapPin, Wrench, CheckCircle2, Radio, Droplet, Plus, Trash2, X, AlertTriangle, ShieldCheck, ArrowRight } from 'lucide-react';
+import { autoHandleDispatchesWithJarvis } from '../utils/jarvisEngine';
+import { Truck, Clock, MapPin, Wrench, CheckCircle2, Radio, Droplet, Plus, Trash2, X, AlertTriangle, ShieldCheck, ArrowRight, Search, Cpu } from 'lucide-react';
 
 interface AmbulanceDispatchViewProps {
   isDark?: boolean;
@@ -13,6 +21,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
   const [fleet, setFleet] = useState<AmbulanceDispatch[]>([]);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [equipmentChecked, setEquipmentChecked] = useState<{ [key: string]: boolean }>({});
   const [acknowledgedNotice, setAcknowledgedNotice] = useState<string | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
@@ -37,19 +46,55 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
     crewNotes: ''
   });
 
-  // Load from real user storage on mount & sync across components
+  // Load from real user storage on mount, sync across components, and poll /api/ambulances for live EMS updates
   useEffect(() => {
-    const loadData = () => {
-      const stored = loadAmbulanceDispatches();
-      setFleet(stored);
-      if (stored.length > 0 && !selectedUnitId) {
-        setSelectedUnitId(stored[0].id);
+    const applyWithJarvis = (list: AmbulanceDispatch[]) => {
+      const { updated, changed } = autoHandleDispatchesWithJarvis(list);
+      setFleet(updated);
+      if (changed) {
+        saveAmbulanceDispatches(updated);
       }
+      if (updated.length > 0 && !selectedUnitId) {
+        setSelectedUnitId(updated[0].id);
+      }
+    };
+
+    const loadData = () => {
+      applyWithJarvis(loadAmbulanceDispatches());
     };
     loadData();
 
+    const syncFromRemote = async () => {
+      const remote = await fetchRemoteAmbulances();
+      if (!remote) return;
+      const { updated: jarvisProcessed } = autoHandleDispatchesWithJarvis(remote);
+      setFleet((prev) => {
+        const mergedMap = new Map<string, AmbulanceDispatch>();
+        for (const item of jarvisProcessed) {
+          mergedMap.set(item.id, item);
+        }
+        for (const item of prev) {
+          if (!mergedMap.has(item.id)) {
+            mergedMap.set(item.id, item);
+          }
+        }
+        const merged = Array.from(mergedMap.values());
+        if (JSON.stringify(merged) !== JSON.stringify(prev)) {
+          saveAmbulanceDispatches(merged);
+          return merged;
+        }
+        return prev;
+      });
+    };
+
+    syncFromRemote();
+    const intervalId = window.setInterval(syncFromRemote, 1500);
+
     window.addEventListener('aura_ambulance_sync', loadData);
-    return () => window.removeEventListener('aura_ambulance_sync', loadData);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('aura_ambulance_sync', loadData);
+    };
   }, []);
 
   const selectedUnit = fleet.find(u => u.id === selectedUnitId) || fleet[0];
@@ -58,6 +103,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
     const updated = fleet.map(u => u.id === unitId ? { ...u, acknowledgedByED: true } : u);
     setFleet(updated);
     saveAmbulanceDispatches(updated);
+    void patchRemoteAmbulance(unitId, { acknowledgedByED: true });
     setAcknowledgedNotice(`Inbound requirements for ${selectedUnit?.callSign || 'unit'} acknowledged. Bay prepped.`);
     setTimeout(() => setAcknowledgedNotice(null), 3500);
   };
@@ -73,6 +119,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
     const updated = fleet.filter(u => u.id !== id);
     setFleet(updated);
     saveAmbulanceDispatches(updated);
+    void deleteRemoteAmbulance(id);
     if (selectedUnitId === id && updated.length > 0) {
       setSelectedUnitId(updated[0].id);
     }
@@ -83,6 +130,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
   const handleClearAll = () => {
     setFleet([]);
     saveAmbulanceDispatches([]);
+    void deleteRemoteAmbulance(undefined, true);
     setSelectedUnitId('');
     setAcknowledgedNotice("All ambulance dispatches cleared. Ready for real user intake.");
     setTimeout(() => setAcknowledgedNotice(null), 3000);
@@ -92,6 +140,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
     const updated = fleet.map(u => u.id === id ? { ...u, status: newStatus } : u);
     setFleet(updated);
     saveAmbulanceDispatches(updated);
+    void patchRemoteAmbulance(id, { status: newStatus });
     setAcknowledgedNotice(`Status updated to ${newStatus}.`);
     setTimeout(() => setAcknowledgedNotice(null), 2500);
   };
@@ -149,6 +198,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
     const updated = [newDispatch, ...fleet];
     setFleet(updated);
     saveAmbulanceDispatches(updated);
+    void postRemoteAmbulance(newDispatch);
     setSelectedUnitId(newDispatch.id);
     setIsCreateModalOpen(false);
 
@@ -176,34 +226,85 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
     setTimeout(() => setAcknowledgedNotice(null), 3500);
   };
 
+  const handleSimulateTest = () => {
+    const sample: AmbulanceDispatch = {
+      id: `SIM-${Date.now().toString().slice(-4)}`,
+      callSign: `MEDIC-${Math.floor(20 + Math.random() * 70)}`,
+      unitType: 'ALS (Advanced Life Support)',
+      status: 'Inbound to Hospital',
+      etaMins: 7,
+      priorityCode: 'Code 3 (Emergent/Lights & Sirens)',
+      incidentLocation: 'Highway 101 Northbound',
+      patientSummary: {
+        age: 48,
+        gender: 'Female',
+        chiefComplaint: 'Acute Respiratory Distress / Trauma',
+        notes: 'O2 15L NRB, IV access secured, en route.',
+      },
+      requiredResources: {
+        destinationBay: 'Trauma Bay 1',
+        medicalEquipment: ['Hamilton-T1 Ventilator', 'Rapid Blood Infuser'],
+        bloodProducts: [{ product: 'O-Negative Uncrossed PRBC', quantity: 2, status: 'Pre-Warmed in Bay' }],
+        hospitalTeamActivation: 'Level 1 Trauma Surgical Alert',
+        bedAssignedId: 'Trauma-B1',
+        assignedDoctorId: 'DOC-01',
+        assignedDoctorName: 'Dr. Elena Rostova',
+      },
+      crewNotes: 'Test inbound alert for live UI preview.',
+      acknowledgedByED: false,
+    };
+    const updated = [sample, ...fleet];
+    setFleet(updated);
+    saveAmbulanceDispatches(updated);
+    void postRemoteAmbulance(sample);
+    setSelectedUnitId(sample.id);
+    setAcknowledgedNotice(`Test alert ${sample.callSign} logged.`);
+    setTimeout(() => setAcknowledgedNotice(null), 3000);
+  };
+
   const filteredFleet = fleet.filter(u => {
-    if (statusFilter === 'all') return true;
-    if (statusFilter === 'inbound') return u.status === 'Inbound to Hospital';
-    if (statusFilter === 'active') return u.status !== 'Available';
+    if (statusFilter === 'inbound' && u.status !== 'Inbound to Hospital') return false;
+    if (statusFilter === 'active' && u.status === 'Available') return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      return (
+        u.callSign.toLowerCase().includes(q) ||
+        u.patientSummary.chiefComplaint.toLowerCase().includes(q) ||
+        u.requiredResources.destinationBay.toLowerCase().includes(q)
+      );
+    }
     return true;
   });
 
   const inboundCount = fleet.filter(u => u.status === 'Inbound to Hospital').length;
 
-  const cardBg = isDark ? 'bg-slate-900/40 border-slate-800/80' : 'bg-white border-slate-200/80 shadow-xs';
-  const subCardBg = isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-50 border-slate-200/70';
+  const cardBg = isDark
+    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
+    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+  const subCardBg = isDark
+    ? 'bg-[#080D17]/80 border-slate-800/75'
+    : 'bg-slate-50/90 border-slate-200/80';
   const headingColor = isDark ? 'text-white' : 'text-slate-900';
   const mutedTextColor = isDark ? 'text-slate-400' : 'text-slate-600';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
       {/* Clean Header Banner with Create Dispatch Action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-cyan-400 mb-1 font-semibold">
+          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400 mb-1.5 font-semibold">
             <span>Pre-Hospital Transport</span>
             <span aria-hidden="true">·</span>
             <span>EMS Inbound Dispatch System</span>
           </div>
-          <h1 className={`text-2xl font-bold tracking-tight ${headingColor} flex items-center gap-3`}>
+          <h1 className={`text-2xl font-bold tracking-tight ${headingColor} flex flex-wrap items-center gap-3`}>
             <span>Ambulance Dispatches</span>
-            <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-              ● {inboundCount} Inbound
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+              {inboundCount} Inbound
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-full bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/25">
+              Live Sync
             </span>
           </h1>
         </div>
@@ -211,13 +312,13 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
         <div className="flex items-center gap-2">
           {/* Quick Filter Tabs */}
           <div className={`flex items-center gap-1 p-1 rounded-xl border text-xs font-medium ${
-            isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-100 border-slate-200'
+            isDark ? 'bg-[#0C1322]/90 border-slate-800/80' : 'bg-slate-100 border-slate-200'
           }`}>
             <button
               onClick={() => setStatusFilter('all')}
-              className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 statusFilter === 'all'
-                  ? isDark ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-white text-blue-700 font-semibold shadow-xs'
+                  ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
                   : mutedTextColor
               }`}
             >
@@ -225,9 +326,9 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
             </button>
             <button
               onClick={() => setStatusFilter('inbound')}
-              className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 statusFilter === 'inbound'
-                  ? isDark ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-white text-blue-700 font-semibold shadow-xs'
+                  ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
                   : mutedTextColor
               }`}
             >
@@ -251,7 +352,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
           {/* Real User Dispatch Creation Button */}
           <button
             onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-xl transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-semibold text-xs rounded-xl transition-all cursor-pointer shadow-sm shadow-teal-600/20 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>New Dispatch</span>
@@ -272,22 +373,33 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
       {/* Main Grid: Ambulance Fleet List (5 Cols) + Selected Inbound Details (7 Cols) */}
       {fleet.length === 0 ? (
         <div className={`p-12 text-center rounded-2xl border space-y-4 ${cardBg}`}>
-          <Truck className="w-10 h-10 text-slate-400 mx-auto" />
-          <h3 className={`text-base font-bold ${headingColor}`}>No Active Ambulance Dispatches</h3>
-          <p className="text-xs text-slate-500 max-w-md mx-auto">
-            You currently have no active ambulance dispatches. Click "New Dispatch" above to log an incoming ambulance with patient condition and required hospital supplies.
+          <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-500/20 w-14 h-14 mx-auto flex items-center justify-center text-teal-600 dark:text-teal-400">
+            <Cpu className="w-7 h-7 animate-pulse" />
+          </div>
+          <h3 className={`text-base font-bold ${headingColor}`}>AURA EMS Radar Standing By</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Monitoring incoming dispatches from the EMS portal. Any incoming ambulance will be automatically acknowledged, assigned a receiving doctor, and pre-staged in its target bay.
           </p>
-          <button
-            onClick={() => setIsCreateModalOpen(true)}
-            className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-xl cursor-pointer"
-          >
-            + Create First Ambulance Dispatch
-          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Ambulance Units Column (5 Cols) */}
           <div className="lg:col-span-5 space-y-3">
+            {/* Search Filter */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Filter by call sign, complaint, or bay..."
+                className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs transition-colors outline-none ${
+                  isDark
+                    ? 'bg-[#0C1322]/90 border-slate-800 text-slate-200 placeholder:text-slate-500 focus:border-teal-500/60'
+                    : 'bg-white border-slate-200 text-slate-800 placeholder:text-slate-400 focus:border-teal-500'
+                }`}
+              />
+            </div>
             {filteredFleet.map(unit => {
               const isSelected = unit.id === selectedUnitId;
               const isInbound = unit.status === 'Inbound to Hospital';
@@ -300,26 +412,26 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                   className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-2.5 ${
                     isSelected
                       ? isDark
-                        ? 'bg-slate-900/90 border-cyan-500/80 shadow-md ring-1 ring-cyan-500/20'
-                        : 'bg-blue-50/70 border-blue-500 shadow-xs'
+                        ? 'bg-[#0E1729] border-teal-500/75 shadow-lg shadow-teal-950/30 ring-1 ring-teal-500/25'
+                        : 'bg-teal-50/70 border-teal-500 shadow-sm'
                       : isDark
-                        ? 'bg-slate-900/40 border-slate-800/80 hover:border-slate-700'
-                        : 'bg-white border-slate-200/80 hover:border-slate-300'
+                        ? 'bg-[#0C1322]/75 border-slate-800/80 hover:border-slate-700'
+                        : 'bg-white border-slate-200/90 hover:border-teal-300'
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Truck className={`w-4 h-4 ${isAir ? 'text-purple-400' : 'text-blue-500 dark:text-cyan-400'}`} />
+                      <Truck className={`w-4 h-4 ${isAir ? 'text-indigo-400' : 'text-teal-600 dark:text-teal-400'}`} />
                       <span className={`text-sm font-bold ${headingColor}`}>
                         {unit.callSign}
                       </span>
                     </div>
                     {isInbound ? (
-                      <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
+                      <span className="flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25 tabular-nums">
                         ETA {unit.etaMins}m
                       </span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full text-xs text-slate-500 bg-slate-100 dark:bg-slate-800">
+                      <span className="px-2.5 py-0.5 rounded-full text-xs text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80">
                         {unit.status}
                       </span>
                     )}
@@ -329,14 +441,12 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                     {unit.patientSummary.chiefComplaint}
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 dark:border-slate-800/60 pt-2">
+                  <div className="flex items-center justify-between text-xs text-slate-500 border-t border-slate-100 dark:border-slate-800/70 pt-2">
                     <span className="truncate max-w-[200px]">
                       Dest: <strong className={headingColor}>{unit.requiredResources.destinationBay}</strong>
                     </span>
-                    <span className={`text-[11px] font-medium ${
-                      unit.acknowledgedByED ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
-                    }`}>
-                      {unit.acknowledgedByED ? "✓ Staged" : "! Action Needed"}
+                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      ✓ AURA Mobilized
                     </span>
                   </div>
                 </div>
@@ -347,32 +457,23 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
           {/* Selected Unit Inbound Requirements & Pre-Arrival Checklist (7 Cols) */}
           {selectedUnit && (
             <div className="lg:col-span-7 space-y-6">
-              {/* Transit & Patient Information (No vitals) */}
+              {/* Transit & Patient Information */}
               <AmbulanceTelemetry unit={selectedUnit} isDark={isDark} />
 
               {/* REQUIRED BY AMBULANCE UPON ARRIVAL */}
               <div className={`p-6 rounded-2xl border space-y-5 ${cardBg}`}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800/80 pb-3">
                   <div className="flex items-center gap-2">
-                    <Wrench className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
+                    <Wrench className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                     <h3 className={`text-sm font-bold ${headingColor}`}>
                       Hospital Supplies & Team Demanded by {selectedUnit.callSign}
                     </h3>
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {!selectedUnit.acknowledgedByED ? (
-                      <button
-                        onClick={() => handleAcknowledge(selectedUnit.id)}
-                        className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs rounded-lg transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-                      >
-                        Acknowledge & Mobilize Bay
-                      </button>
-                    ) : (
-                      <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold border border-emerald-500/20">
-                        ✓ Bay Ready
-                      </span>
-                    )}
+                    <span className="px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-semibold border border-emerald-500/20">
+                      ✓ AURA Mobilized & Staged
+                    </span>
 
                     <button
                       onClick={() => handleDeleteUnit(selectedUnit.id)}
@@ -385,16 +486,16 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                 </div>
 
                 {/* Status Switcher for Real Dispatch Workflow */}
-                <div className="flex items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="text-slate-400 text-[11px] font-medium">Update Status:</span>
                   {(['Inbound to Hospital', 'Arrived In-Bay', 'Available'] as AmbulanceDispatch['status'][]).map(st => (
                     <button
                       key={st}
                       onClick={() => handleUpdateUnitStatus(selectedUnit.id, st)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer transition-all ${
                         selectedUnit.status === st
-                          ? 'bg-blue-600 text-white font-semibold'
-                          : isDark ? 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                          ? 'bg-teal-600 text-white font-semibold shadow-xs'
+                          : isDark ? 'bg-[#080D17] border border-slate-800 text-slate-400 hover:text-slate-200' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
                       }`}
                     >
                       {st}
@@ -406,7 +507,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div className={`p-3.5 rounded-xl border space-y-1 ${subCardBg}`}>
                     <span className="text-slate-400 text-[10px] uppercase font-bold block">Assigned Trauma Bay</span>
-                    <div className="text-sm font-bold text-blue-600 dark:text-cyan-300">
+                    <div className="text-sm font-bold text-teal-600 dark:text-teal-400">
                       {selectedUnit.requiredResources.destinationBay}
                     </div>
                     <div className="text-[11px] text-slate-500">Bay ID: {selectedUnit.requiredResources.bedAssignedId}</div>
@@ -424,19 +525,19 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                 {/* Medical Equipment Demanded */}
                 <div className="space-y-2">
                   <div className="text-xs text-slate-400 font-semibold uppercase">
-                    Specialized Equipment Checklist (Click to Stage):
+                    Specialized Equipment (Auto-Staged by AURA):
                   </div>
                   <div className="space-y-1.5">
                     {selectedUnit.requiredResources.medicalEquipment.map((eq, idx) => {
-                      const isChecked = equipmentChecked[eq] || selectedUnit.acknowledgedByED;
+                      const isChecked = equipmentChecked[eq] ?? true;
                       return (
                         <div
                           key={idx}
                           onClick={() => handleToggleEquipment(eq)}
                           className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
                             isChecked
-                              ? isDark ? 'bg-cyan-950/20 border-cyan-800/60 text-cyan-200' : 'bg-blue-50 border-blue-200 text-blue-900'
-                              : isDark ? 'bg-slate-950/40 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                              ? isDark ? 'bg-teal-950/30 border-teal-700/60 text-teal-200' : 'bg-teal-50 border-teal-200 text-teal-900'
+                              : isDark ? 'bg-[#080D17]/80 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
                           }`}
                         >
                           <span className="flex items-center gap-2">
@@ -444,7 +545,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                             <span>{eq}</span>
                           </span>
                           <span className={`text-[10px] font-semibold uppercase ${isChecked ? "text-emerald-500" : "text-amber-500"}`}>
-                            {isChecked ? "Staged in Bay" : "Pending Staging"}
+                            {isChecked ? "Auto-Staged by AURA" : "Standby"}
                           </span>
                         </div>
                       );
@@ -482,9 +583,9 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
 
       {/* CREATE REAL DISPATCH MODAL */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className={`w-full max-w-xl p-6 rounded-2xl border max-h-[90vh] overflow-y-auto space-y-5 ${
-            isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900 shadow-xl'
+            isDark ? 'bg-[#0C1322] border-slate-700/80 text-slate-100 shadow-2xl shadow-black/50' : 'bg-white border-slate-200 text-slate-900 shadow-xl'
           }`}>
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
@@ -703,7 +804,7 @@ export const AmbulanceDispatchView: React.FC<AmbulanceDispatchViewProps> = ({ is
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
+                  className="px-5 py-2 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-semibold rounded-xl cursor-pointer shadow-sm shadow-teal-600/20"
                 >
                   Log & Dispatch Unit
                 </button>

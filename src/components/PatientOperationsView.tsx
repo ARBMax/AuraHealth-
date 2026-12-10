@@ -1,6 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { initialPatients, initialBeds, initialBloodInventory } from '../data/mockDiagnosticData';
 import { initialSpecializedEquipment } from '../data/mockDoctorData';
+import { loadAmbulanceDispatches } from '../utils/ambulanceStorage';
+import { autoOptimizeResourcesWithJarvis } from '../utils/jarvisEngine';
+import { speakAsAura } from '../utils/auraVoice';
 import { PatientRecord, BedUnit, BloodInventoryItem, SpecializedEquipment } from '../types/aura';
 import { Activity, GitCommit, Sliders, Users, AlertCircle, ShieldAlert, HeartPulse, BedDouble, Droplet, ArrowRight, RefreshCw, CheckCircle, Wrench, Battery, Zap, CheckCircle2 } from 'lucide-react';
 
@@ -71,11 +74,14 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
     return 5;
   }, [combinedAiScore, calculatedNEWS2, blastOverride]);
 
-  // Beds, Blood bank, and Equipment state
-  const [beds, setBeds] = useState<BedUnit[]>(initialBeds);
-  const [bloodInventory, setBloodInventory] = useState<BloodInventoryItem[]>(initialBloodInventory);
-  const [equipmentList, setEquipmentList] = useState<SpecializedEquipment[]>(initialSpecializedEquipment);
-  const [resourceCategory, setResourceCategory] = useState<'all' | 'beds' | 'blood' | 'equipment'>('all');
+  // Beds, Blood bank, and Equipment state — autonomously initialized & optimized by JARVIS
+  const [initialAuto] = useState(() =>
+    autoOptimizeResourcesWithJarvis(initialBeds, initialBloodInventory, initialSpecializedEquipment, loadAmbulanceDispatches())
+  );
+  const [beds, setBeds] = useState<BedUnit[]>(initialAuto.nextBeds);
+  const [bloodInventory, setBloodInventory] = useState<BloodInventoryItem[]>(initialAuto.nextBlood);
+  const [equipmentList, setEquipmentList] = useState<SpecializedEquipment[]>(initialAuto.nextEquipment);
+  const [resourceCategory, setResourceCategory] = useState<'beds' | 'blood' | 'equipment'>('beds');
   const [allocationNotice, setAllocationNotice] = useState<string | null>(null);
 
   // Run MILP Bed Allocation Solver
@@ -93,11 +99,27 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
     setTimeout(() => setAllocationNotice(null), 4000);
   };
 
-  // Run Blood Product Request
-  const handleReserveBlood = (type: string, units: number) => {
+  // Toggle Bed Status interactively
+  const handleToggleBedStatus = (bedId: string) => {
+    setBeds(prev => prev.map(b => {
+      if (b.id !== bedId) return b;
+      const nextOccupied = b.status === 'Available';
+      return {
+        ...b,
+        status: nextOccupied ? 'Occupied' : 'Available',
+        patientName: nextOccupied ? 'Manual Assignment (Walk-in / EMS)' : undefined,
+        patientId: nextOccupied ? `PAT-${bedId}` : undefined,
+      };
+    }));
+    setAllocationNotice(`Updated bed ${bedId} availability status.`);
+    setTimeout(() => setAllocationNotice(null), 2500);
+  };
+
+  // Run Blood Product Request or Restock
+  const handleReserveBlood = (type: string, delta: number) => {
     setBloodInventory(prev => prev.map(item => {
       if (item.bloodType === type) {
-        const newPrbc = Math.max(0, item.prbcUnits - units);
+        const newPrbc = Math.max(0, item.prbcUnits - delta);
         return {
           ...item,
           prbcUnits: newPrbc,
@@ -106,7 +128,12 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
       }
       return item;
     }));
-    setAllocationNotice(`Crossmatched & reserved ${units} units of ${type} PRBC for patient bedside dispatch.`);
+    const msg =
+      delta > 0
+        ? `Crossmatched and reserved ${delta} units of ${type} blood for bedside dispatch.`
+        : `Restocked ${Math.abs(delta)} units of ${type} blood into Blood Bank inventory.`;
+    setAllocationNotice(msg);
+    speakAsAura(msg, { interrupt: true });
     setTimeout(() => setAllocationNotice(null), 3500);
   };
 
@@ -123,128 +150,86 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
     setTimeout(() => setAllocationNotice(null), 3000);
   };
 
-  const cardBg = isDark ? 'bg-slate-900/40 border-slate-800/80' : 'bg-white border-slate-200/80 shadow-xs';
-  const subCardBg = isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-50 border-slate-200/70';
+  const cardBg = isDark
+    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
+    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+  const subCardBg = isDark
+    ? 'bg-[#080D17]/80 border-slate-800/75'
+    : 'bg-slate-50/90 border-slate-200/80';
   const headingColor = isDark ? 'text-white' : 'text-slate-900';
   const mutedTextColor = isDark ? 'text-slate-400' : 'text-slate-600';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-      {/* Module Navigation & Subtabs */}
-      <div className={`p-6 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${cardBg}`}>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+      {/* Clean Page Header + Segmented Domain Switcher */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-cyan-400 mb-1 font-bold">
-            <span>Hospital Operations</span>
-            <span aria-hidden="true">·</span>
-            <span>Critical Resource Management</span>
-          </div>
-          <h2 className={`text-xl sm:text-2xl font-bold tracking-tight ${headingColor}`}>
-            Hospital Resource Operations & Allocation
-          </h2>
+          <p className="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400 font-semibold mb-1">
+            Hospital Operations
+          </p>
+          <h1 className={`text-2xl sm:text-3xl font-bold tracking-tight ${headingColor}`}>
+            Resource Management
+          </h1>
         </div>
 
-        {/* Sub-tabs */}
-        <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs font-mono ${
-          isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+        {/* Clean Segmented Tabs (One focused domain at a time) */}
+        <div className={`inline-flex items-center gap-1 p-1 rounded-xl border text-xs font-medium self-start md:self-auto ${
+          isDark ? 'bg-[#0C1322]/90 border-slate-800/80' : 'bg-slate-100 border-slate-200'
         }`}>
-          <button
-            onClick={() => setActiveSubTab('resources')}
-            className={`px-3 py-1.5 rounded-md font-bold transition-colors cursor-pointer ${
-              activeSubTab === 'resources'
-                ? isDark ? 'bg-cyan-500 text-slate-950' : 'bg-blue-600 text-white shadow-xs'
-                : mutedTextColor
-            }`}
-          >
-            Resource Management
-          </button>
-          <button
-            onClick={() => setActiveSubTab('triage')}
-            className={`px-3 py-1.5 rounded-md font-bold transition-colors cursor-pointer ${
-              activeSubTab === 'triage'
-                ? isDark ? 'bg-cyan-500 text-slate-950' : 'bg-blue-600 text-white shadow-xs'
-                : mutedTextColor
-            }`}
-          >
-            Patient Triage & Journey
-          </button>
+          {[
+            { id: 'beds', label: 'Beds & Isolation' },
+            { id: 'blood', label: 'Blood Bank' },
+            { id: 'equipment', label: 'Medical Equipment' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setResourceCategory(tab.id as any)}
+              className={`px-3.5 py-2 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                resourceCategory === tab.id
+                  ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
+                  : mutedTextColor
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
       {/* Global Notification Banner */}
       {allocationNotice && (
-        <div className={`p-3 rounded-lg border text-xs font-mono flex items-center gap-2 ${
-          isDark ? 'bg-emerald-950/60 border-emerald-500/80 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+        <div className={`p-4 rounded-2xl border text-sm flex items-center gap-2.5 ${
+          isDark ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
         }`}>
           <ShieldAlert className="w-4 h-4 shrink-0 text-emerald-500" />
           <span>{allocationNotice}</span>
         </div>
       )}
 
-      {/* Plain-English Explanation Banner */}
-      <div className={`p-4 rounded-xl border flex items-start gap-3 text-xs ${
-        isDark ? 'bg-blue-950/30 border-blue-900/60 text-slate-300' : 'bg-blue-50 border-blue-200 text-blue-950'
-      }`}>
-        <span className="text-base">🏥</span>
-        <div>
-          <strong className="block text-slate-900 dark:text-white font-bold mb-0.5">
-            How Resource Management Works:
-          </strong>
-          <p className="leading-relaxed text-slate-600 dark:text-slate-300">
-            Hospitals must ensure beds, donor blood, and specialized machines are ready before emergencies happen. Click <strong>"Execute MILP Solver"</strong> to automatically place high-risk patients into open ICU beds and sealed airborne isolation suites. Check off medical equipment to stage them for inbound ambulances, and reserve compatible blood units with one click.
-          </p>
-        </div>
-      </div>
-
       {/* SUB-TAB 1: RESOURCE ALLOCATION (BEDS, BLOOD BANK & CRITICAL EQUIPMENT) */}
       {activeSubTab === 'resources' && (
-        <div className="space-y-8">
-          {/* Quick Category Filter Bar */}
-          <div className="flex items-center gap-2 font-mono text-xs overflow-x-auto pb-1">
-            <span className="text-slate-400 text-[10px] uppercase font-bold mr-1">View Domain:</span>
-            {[
-              { id: 'all', label: 'All Resources' },
-              { id: 'beds', label: 'Beds & Isolation' },
-              { id: 'blood', label: 'Blood Reserves' },
-              { id: 'equipment', label: 'Specialized Equipment' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setResourceCategory(tab.id as any)}
-                className={`px-3 py-1.5 rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  resourceCategory === tab.id
-                    ? isDark ? 'bg-cyan-500 text-slate-950' : 'bg-blue-600 text-white shadow-xs'
-                    : isDark ? 'bg-slate-900 text-slate-400 hover:text-slate-200' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
+        <div className="space-y-6">
           {/* 1. Bed Allocation Module */}
-          {(resourceCategory === 'all' || resourceCategory === 'beds') && (
-            <div className={`p-6 rounded-xl border space-y-4 ${cardBg}`}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                <div className="flex items-center gap-2">
-                  <BedDouble className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
-                  <h3 className={`text-sm font-bold uppercase font-mono ${headingColor}`}>
-                    Mixed-Integer Linear Programming (MILP) Bed Matrix
-                  </h3>
+          {resourceCategory === 'beds' && (
+            <div className={`p-6 rounded-2xl border space-y-5 ${cardBg}`}>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800/80 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <BedDouble className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                  <div>
+                    <h2 className={`text-base font-bold ${headingColor}`}>
+                      Hospital Bed & Isolation Matrix
+                    </h2>
+                    <p className={`text-xs ${mutedTextColor}`}>
+                      AURA automatically balances ICU and HEPA isolation beds on intake. Click any bed only if manual override is needed.
+                    </p>
+                  </div>
                 </div>
-                <button
-                  onClick={handleRunBedSolver}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-lg transition-colors cursor-pointer shadow-xs"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Execute MILP Solver</span>
-                </button>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/25 text-xs font-semibold self-start sm:self-auto">
+                  ✓ Auto-Allocated by AURA
+                </span>
               </div>
 
-              <p className={`text-xs ${mutedTextColor}`}>
-                Deterministic solver optimizes clinical acuity matching and enforces negative-pressure airborne isolation locks:
-              </p>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
                 {beds.map(bed => {
                   const isOccupied = bed.status === 'Occupied';
                   const isIso = bed.ward === 'Negative-Pressure Isolation';
@@ -252,10 +237,12 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                   return (
                     <div
                       key={bed.id}
-                      className={`p-3 rounded-lg border text-xs font-mono space-y-1 transition-all ${
+                      onClick={() => handleToggleBedStatus(bed.id)}
+                      title="Click to toggle bed status"
+                      className={`p-3 rounded-xl border text-xs font-mono space-y-1 transition-all cursor-pointer hover:-translate-y-0.5 ${
                         isOccupied
-                          ? isDark ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-slate-100 border-slate-300 text-slate-700'
-                          : isDark ? 'bg-slate-950 border-emerald-800/60 text-emerald-400' : 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold'
+                          ? isDark ? 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600' : 'bg-slate-100 border-slate-300 text-slate-700 hover:border-slate-400'
+                          : isDark ? 'bg-slate-950 border-emerald-800/60 text-emerald-400 hover:border-emerald-500' : 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold hover:border-emerald-500'
                       }`}
                     >
                       <div className="flex justify-between items-center text-[10px]">
@@ -270,7 +257,7 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                       <div className={`font-bold truncate ${headingColor}`}>{bed.ward.split(' ')[0]}</div>
 
                       {isIso && (
-                        <div className="text-[10px] text-blue-600 dark:text-cyan-400">
+                        <div className="text-[10px] text-teal-600 dark:text-teal-400">
                           {bed.airChangesPerHour} ACH (HEPA)
                         </div>
                       )}
@@ -288,11 +275,11 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
           )}
 
           {/* 2. Specialized Medical Equipment Management */}
-          {(resourceCategory === 'all' || resourceCategory === 'equipment') && (
-            <div className={`p-6 rounded-xl border space-y-4 ${cardBg}`}>
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+          {resourceCategory === 'equipment' && (
+            <div className={`p-6 rounded-2xl border space-y-4 ${cardBg}`}>
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
                 <div className="flex items-center gap-2">
-                  <Wrench className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
+                  <Wrench className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                   <h3 className={`text-sm font-bold uppercase font-mono ${headingColor}`}>
                     Specialized Resuscitation & Clinical Equipment
                   </h3>
@@ -300,18 +287,18 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                 <span className="text-xs font-mono text-slate-400">STAGE FOR INBOUND EMS & CRITICAL CARE</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {equipmentList.map(eq => (
-                  <div key={eq.id} className={`p-4 rounded-xl border space-y-3 font-mono text-xs ${subCardBg}`}>
+                  <div key={eq.id} className={`p-5 rounded-2xl border space-y-3 font-mono text-xs transition-colors hover:border-teal-500/40 ${subCardBg}`}>
                     <div className="flex justify-between items-start">
                       <div>
                         <span className="text-[10px] text-slate-500 uppercase font-bold">{eq.category}</span>
                         <h4 className={`text-sm font-bold ${headingColor} mt-0.5`}>{eq.name}</h4>
                       </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        eq.status === 'Available & Staged' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' :
-                        eq.status === 'Reserved for Inbound EMS' ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' :
-                        'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-cyan-300'
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        eq.status === 'Available & Staged' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300' :
+                        eq.status === 'Reserved for Inbound EMS' ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300' :
+                        'bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300'
                       }`}>
                         {eq.status}
                       </span>
@@ -336,12 +323,12 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
 
                     <button
                       onClick={() => handleToggleEquipmentStatus(eq.id)}
-                      className={`w-full py-1.5 rounded-lg border font-bold cursor-pointer transition-colors ${
+                      className={`w-full py-1.5 rounded-xl border font-bold cursor-pointer transition-colors ${
                         eq.status === 'Reserved for Inbound EMS'
                           ? 'bg-rose-950/40 border-rose-800 text-rose-300 hover:bg-rose-900/60'
                           : isDark
-                            ? 'bg-slate-900 border-slate-700 text-cyan-400 hover:bg-slate-800'
-                            : 'bg-white border-slate-300 text-blue-700 hover:bg-slate-50'
+                            ? 'bg-[#0C1322] border-slate-700 text-teal-400 hover:bg-slate-800'
+                            : 'bg-white border-slate-300 text-teal-700 hover:bg-teal-50'
                       }`}
                     >
                       {eq.status === 'Reserved for Inbound EMS' ? 'Release Equipment' : 'Pre-Stage for Inbound Bay'}
@@ -353,9 +340,9 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
           )}
 
           {/* 3. Blood Bank Inventory & Crossmatch Dispatch */}
-          {(resourceCategory === 'all' || resourceCategory === 'blood') && (
-            <div className={`p-6 rounded-xl border space-y-4 ${cardBg}`}>
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+          {resourceCategory === 'blood' && (
+            <div className={`p-6 rounded-2xl border space-y-4 ${cardBg}`}>
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
                 <div className="flex items-center gap-2">
                   <Droplet className="w-4 h-4 text-rose-500" />
                   <h3 className={`text-sm font-bold uppercase font-mono ${headingColor}`}>
@@ -365,14 +352,14 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                 <span className="text-xs font-mono text-slate-400">ABO / RhD COMPATIBILITY</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {bloodInventory.map(item => (
-                  <div key={item.bloodType} className={`p-4 rounded-xl border space-y-3 font-mono text-xs ${subCardBg}`}>
+                  <div key={item.bloodType} className={`p-5 rounded-2xl border space-y-3 font-mono text-xs transition-colors hover:border-rose-500/40 ${subCardBg}`}>
                     <div className="flex justify-between items-center">
                       <span className={`text-base font-bold ${headingColor}`}>{item.bloodType}</span>
                       <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
-                        item.status === 'Critical Shortage' ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' :
-                        item.status === 'Caution' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' :
+                        item.status === 'Critical Shortage' ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300' :
+                        item.status === 'Caution' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300' :
                         'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                       }`}>
                         {item.status}
@@ -394,17 +381,29 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => handleReserveBlood(item.bloodType, 2)}
-                      disabled={item.prbcUnits < 2}
-                      className={`w-full py-1.5 rounded-lg border font-bold cursor-pointer transition-colors ${
-                        isDark 
-                          ? 'bg-slate-900 border-slate-700 text-cyan-400 hover:bg-slate-800' 
-                          : 'bg-white border-slate-300 text-blue-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      Reserve 2 Units
-                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handleReserveBlood(item.bloodType, 2)}
+                        disabled={item.prbcUnits < 2}
+                        className={`flex-1 py-1.5 rounded-xl border font-bold cursor-pointer transition-colors disabled:opacity-40 ${
+                          isDark
+                            ? 'bg-[#0C1322] border-slate-700 text-teal-400 hover:bg-slate-800'
+                            : 'bg-white border-slate-300 text-teal-700 hover:bg-teal-50'
+                        }`}
+                      >
+                        Reserve 2
+                      </button>
+                      <button
+                        onClick={() => handleReserveBlood(item.bloodType, -2)}
+                        className={`px-2.5 py-1.5 rounded-xl border font-bold cursor-pointer transition-colors ${
+                          isDark
+                            ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-300 hover:bg-emerald-900/50'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        }`}
+                      >
+                        +2
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

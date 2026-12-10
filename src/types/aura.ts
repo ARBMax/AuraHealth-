@@ -1,4 +1,4 @@
-export type ActiveTab = 'command_center' | 'ambulances' | 'doctors' | 'resources' | 'triage' | 'specs';
+export type ActiveTab = 'command_center' | 'ambulances' | 'doctors' | 'resources' | 'aura' | 'specs';
 
 export interface Doctor {
   id: string;

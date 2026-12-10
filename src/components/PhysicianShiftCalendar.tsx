@@ -196,39 +196,43 @@ export const PhysicianShiftCalendar: React.FC<PhysicianShiftCalendarProps> = ({ 
 
   const onCallSpecialists = shifts.filter(s => s.shiftName === '24h On-Call' || s.status === 'On-Call Standby');
 
-  const cardBg = isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200 shadow-xs';
-  const subCardBg = isDark ? 'bg-slate-950/70 border-slate-800' : 'bg-slate-50 border-slate-200';
+  const cardBg = isDark
+    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
+    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+  const subCardBg = isDark
+    ? 'bg-[#080D17]/80 border-slate-800/75'
+    : 'bg-slate-50/90 border-slate-200/80';
   const headingColor = isDark ? 'text-white' : 'text-slate-900';
   const mutedTextColor = isDark ? 'text-slate-400' : 'text-slate-600';
 
   return (
-    <div className={`p-6 rounded-xl border space-y-6 ${cardBg}`}>
+    <div className={`p-6 rounded-2xl border space-y-6 ${cardBg}`}>
       {/* Calendar Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800/80 pb-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-blue-600 dark:text-cyan-400 mb-1 font-bold">
-            <Calendar className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
+          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-widest text-teal-600 dark:text-teal-400 mb-1 font-bold">
+            <Calendar className="w-4 h-4 text-teal-600 dark:text-teal-400" />
             <span>Staffing & Rotation Management</span>
             <span aria-hidden="true">·</span>
             <span>Physician Shift Calendar</span>
           </div>
-          <h3 className={`text-lg sm:text-xl font-bold tracking-tight ${headingColor} flex items-center gap-2.5`}>
+          <h3 className={`text-lg sm:text-xl font-bold tracking-tight ${headingColor} flex flex-wrap items-center gap-2.5`}>
             <span>Clinical Department Shift & On-Call Rotation</span>
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-blue-100 dark:bg-cyan-950 text-blue-800 dark:text-cyan-300 border border-blue-300 dark:border-cyan-800">
+            <span className="text-xs font-mono px-2.5 py-0.5 rounded-lg bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/25">
               ● ROTATION BLOCK: NIGHT / DAY HANDOVER
             </span>
           </h3>
         </div>
 
         {/* Calendar View Switcher */}
-        <div className={`flex items-center gap-1 p-1 rounded-lg border text-xs font-mono ${
-          isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+        <div className={`flex items-center gap-1 p-1 rounded-xl border text-xs font-mono ${
+          isDark ? 'bg-[#080D17] border-slate-800' : 'bg-slate-100 border-slate-200'
         }`}>
           <button
             onClick={() => setCalendarView('timeline')}
-            className={`px-3 py-1.5 rounded-md font-bold transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
               calendarView === 'timeline'
-                ? isDark ? 'bg-cyan-500 text-slate-950' : 'bg-blue-600 text-white shadow-xs'
+                ? isDark ? 'bg-teal-500 text-slate-950' : 'bg-teal-600 text-white shadow-xs'
                 : mutedTextColor
             }`}
           >
@@ -236,9 +240,9 @@ export const PhysicianShiftCalendar: React.FC<PhysicianShiftCalendarProps> = ({ 
           </button>
           <button
             onClick={() => setCalendarView('oncall')}
-            className={`px-3 py-1.5 rounded-md font-bold transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
               calendarView === 'oncall'
-                ? isDark ? 'bg-cyan-500 text-slate-950' : 'bg-blue-600 text-white shadow-xs'
+                ? isDark ? 'bg-teal-500 text-slate-950' : 'bg-teal-600 text-white shadow-xs'
                 : mutedTextColor
             }`}
           >
@@ -246,9 +250,9 @@ export const PhysicianShiftCalendar: React.FC<PhysicianShiftCalendarProps> = ({ 
           </button>
           <button
             onClick={() => setCalendarView('weekly')}
-            className={`px-3 py-1.5 rounded-md font-bold transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
               calendarView === 'weekly'
-                ? isDark ? 'bg-cyan-500 text-slate-950' : 'bg-blue-600 text-white shadow-xs'
+                ? isDark ? 'bg-teal-500 text-slate-950' : 'bg-teal-600 text-white shadow-xs'
                 : mutedTextColor
             }`}
           >
@@ -259,8 +263,8 @@ export const PhysicianShiftCalendar: React.FC<PhysicianShiftCalendarProps> = ({ 
 
       {/* Global Stat Page Notice */}
       {pageAlertNotice && (
-        <div className={`p-3.5 rounded-lg border text-xs font-mono flex items-center gap-2 ${
-          isDark ? 'bg-emerald-950/60 border-emerald-500/80 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+        <div className={`p-3.5 rounded-xl border text-xs font-mono flex items-center gap-2 ${
+          isDark ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300' : 'bg-emerald-50 border-emerald-300 text-emerald-800'
         }`}>
           <BellRing className="w-4 h-4 text-emerald-400 shrink-0 animate-bounce" />
           <span>{pageAlertNotice}</span>
@@ -277,10 +281,10 @@ export const PhysicianShiftCalendar: React.FC<PhysicianShiftCalendarProps> = ({ 
           <button
             key={dept}
             onClick={() => setSelectedDept(dept)}
-            className={`px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer transition-colors ${
+            className={`px-3 py-1 rounded-xl whitespace-nowrap cursor-pointer transition-colors ${
               selectedDept === dept
-                ? isDark ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-blue-600 text-white font-bold'
-                : isDark ? 'bg-slate-900 text-slate-400 hover:text-slate-200' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-teal-600 text-white font-bold'
+                : isDark ? 'bg-[#080D17] border border-slate-800 text-slate-400 hover:text-slate-200' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
             }`}
           >
             {dept === 'all' ? 'All Departments' : dept.split(' ')[0]}

@@ -27,3 +27,50 @@ export const saveAmbulanceDispatches = (dispatches: AmbulanceDispatch[]) => {
     console.error('Failed to save ambulance dispatches', err);
   }
 };
+
+export const fetchRemoteAmbulances = async (): Promise<AmbulanceDispatch[] | null> => {
+  try {
+    const res = await fetch('/api/ambulances', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data?.dispatches) ? data.dispatches : null;
+  } catch {
+    return null;
+  }
+};
+
+export const postRemoteAmbulance = async (dispatch: AmbulanceDispatch): Promise<void> => {
+  try {
+    await fetch('/api/ambulances', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dispatch),
+    });
+  } catch {
+    // Fallback to localStorage only when API is unavailable
+  }
+};
+
+export const patchRemoteAmbulance = async (
+  id: string,
+  updates: Partial<Pick<AmbulanceDispatch, 'status' | 'acknowledgedByED'>>
+): Promise<void> => {
+  try {
+    await fetch('/api/ambulances', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, ...updates }),
+    });
+  } catch {
+    // Ignore if offline/local-only
+  }
+};
+
+export const deleteRemoteAmbulance = async (id?: string, all = false): Promise<void> => {
+  try {
+    const url = all ? '/api/ambulances?all=true' : `/api/ambulances?id=${encodeURIComponent(id || '')}`;
+    await fetch(url, { method: 'DELETE' });
+  } catch {
+    // Ignore if offline/local-only
+  }
+};

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { initialDoctors } from '../data/mockDoctorData';
 import { initialPatients } from '../data/mockDiagnosticData';
 import { loadAmbulanceDispatches, saveAmbulanceDispatches } from '../utils/ambulanceStorage';
+import { autoMatchDoctorsWithJarvis } from '../utils/jarvisEngine';
 import { Doctor, PatientRecord, AmbulanceDispatch } from '../types/aura';
 import { PhysicianShiftCalendar } from './PhysicianShiftCalendar';
 import { Stethoscope, UserCheck, Users, MapPin, CheckCircle2, Sparkles, Truck, ArrowRight, Calendar, UserMinus, Plus } from 'lucide-react';
@@ -11,8 +12,9 @@ interface DoctorAllocationViewProps {
 }
 
 export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDark = false }) => {
-  const [doctors, setDoctors] = useState<Doctor[]>(initialDoctors);
-  const [patients, setPatients] = useState<PatientRecord[]>(initialPatients);
+  const [autoMatched] = useState(() => autoMatchDoctorsWithJarvis(initialDoctors, initialPatients));
+  const [doctors, setDoctors] = useState<Doctor[]>(autoMatched.doctors);
+  const [patients, setPatients] = useState<PatientRecord[]>(autoMatched.patients);
   const [ambulances, setAmbulances] = useState<AmbulanceDispatch[]>([]);
   const [selectedSpecialty, setSelectedSpecialty] = useState<string>('all');
   const [activeView, setActiveView] = useState<'allocation' | 'calendar'>('allocation');
@@ -172,39 +174,38 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
     return d.specialty === selectedSpecialty;
   });
 
-  const cardBg = isDark ? 'bg-slate-900/40 border-slate-800/80' : 'bg-white border-slate-200/80 shadow-xs';
-  const subCardBg = isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-50 border-slate-200/70';
+  const cardBg = isDark
+    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
+    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+  const subCardBg = isDark
+    ? 'bg-[#080D17]/80 border-slate-800/75'
+    : 'bg-slate-50/90 border-slate-200/80';
   const headingColor = isDark ? 'text-white' : 'text-slate-900';
   const mutedTextColor = isDark ? 'text-slate-400' : 'text-slate-600';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
       {/* Clean Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-cyan-400 mb-1 font-semibold">
-            <span>Provider Operations</span>
-            <span aria-hidden="true">·</span>
-            <span>Doctor Staffing & Shifts</span>
-          </div>
-          <h1 className={`text-2xl font-bold tracking-tight ${headingColor} flex items-center gap-3`}>
-            <span>Physician Allocation & Roster</span>
-            <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-              ● {availableDocs} Available Now
-            </span>
+          <p className="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400 mb-1 font-semibold">
+            Provider Operations
+          </p>
+          <h1 className={`text-2xl sm:text-3xl font-bold tracking-tight ${headingColor}`}>
+            Physician Allocation
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* View Switcher Tabs */}
           <div className={`flex items-center gap-1 p-1 rounded-xl border text-xs font-medium ${
-            isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-100 border-slate-200'
+            isDark ? 'bg-[#0C1322]/90 border-slate-800/80' : 'bg-slate-100 border-slate-200'
           }`}>
             <button
               onClick={() => setActiveView('allocation')}
-              className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeView === 'allocation'
-                  ? isDark ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-white text-blue-700 font-semibold shadow-xs'
+                  ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
                   : mutedTextColor
               }`}
             >
@@ -212,9 +213,9 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
             </button>
             <button
               onClick={() => setActiveView('calendar')}
-              className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
                 activeView === 'calendar'
-                  ? isDark ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-white text-blue-700 font-semibold shadow-xs'
+                  ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
                   : mutedTextColor
               }`}
             >
@@ -224,13 +225,10 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
           </div>
 
           {activeView === 'allocation' && (
-            <button
-              onClick={handleAutoAssign}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs rounded-lg transition-colors cursor-pointer shadow-xs whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>Auto-Match</span>
-            </button>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-300 border border-teal-500/25 text-xs font-semibold whitespace-nowrap">
+              <Sparkles className="w-3.5 h-3.5 text-teal-500" />
+              <span>AURA Auto-Matched</span>
+            </span>
           )}
         </div>
       </div>
@@ -238,7 +236,7 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
       {/* Global Notification */}
       {notification && (
         <div className={`p-3.5 rounded-xl border text-xs flex items-center gap-2 ${
-          isDark ? 'bg-cyan-950/40 border-cyan-800/40 text-cyan-300' : 'bg-blue-50 border-blue-200 text-blue-900'
+          isDark ? 'bg-teal-950/40 border-teal-500/40 text-teal-300' : 'bg-teal-50 border-teal-200 text-teal-900'
         }`}>
           <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
           <span>{notification}</span>
@@ -282,54 +280,56 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
             </div>
           </div>
 
-          {/* Inbound Ambulance Receiving Doctor Pre-Assignment */}
-          <div className={`p-5 rounded-2xl border space-y-3 ${cardBg}`}>
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-rose-600 dark:text-rose-400">
-                <Truck className="w-4 h-4" />
-                <span>Pre-Assign Lead Doctors for Inbound Ambulances</span>
+          {/* Inbound Ambulance Receiving Doctor Pre-Assignment (only shown when ambulances exist) */}
+          {ambulances.length > 0 && (
+            <div className={`p-5 rounded-2xl border space-y-3 ${cardBg}`}>
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  <Truck className="w-4 h-4" />
+                  <span>Pre-Assign Lead Doctors for Inbound Ambulances</span>
+                </div>
+                <span className="text-[11px] text-slate-400">Meeting Patients at Bay</span>
               </div>
-              <span className="text-[11px] text-slate-400">Meeting Patients at Bay</span>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                {ambulances.slice(0, 3).map(amb => {
+                  const currentDoc = doctors.find(d => d.id === amb.requiredResources.assignedDoctorId) || doctors.find(d => d.assignedInboundUnitId === amb.id);
+
+                  return (
+                    <div key={amb.id} className={`p-3.5 rounded-xl border space-y-2 ${subCardBg}`}>
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-rose-600 dark:text-rose-400">{amb.callSign}</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold">
+                          ETA {amb.etaMins}m
+                        </span>
+                      </div>
+
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {amb.patientSummary.chiefComplaint}
+                      </div>
+
+                      <div className="pt-1 border-t border-slate-200 dark:border-slate-800/60">
+                        <select
+                          value={currentDoc?.id || ""}
+                          onChange={e => handleAssignAmbulanceDoc(amb.id, e.target.value)}
+                          className={`w-full p-1.5 text-xs rounded-lg border cursor-pointer font-medium ${
+                            isDark ? 'bg-[#0C1322] border-slate-700 text-teal-300' : 'bg-white border-slate-300 text-teal-900'
+                          }`}
+                        >
+                          <option value="">Choose Assigned Doctor...</option>
+                          {doctors.map(d => (
+                            <option key={d.id} value={d.id}>
+                              {d.name} ({d.specialty.split(' ')[0]})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              {ambulances.slice(0, 3).map(amb => {
-                const currentDoc = doctors.find(d => d.id === amb.requiredResources.assignedDoctorId) || doctors.find(d => d.assignedInboundUnitId === amb.id);
-
-                return (
-                  <div key={amb.id} className={`p-3.5 rounded-xl border space-y-2 ${subCardBg}`}>
-                    <div className="flex justify-between items-center">
-                      <span className="font-bold text-rose-600 dark:text-rose-400">{amb.callSign}</span>
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold">
-                        ETA {amb.etaMins}m
-                      </span>
-                    </div>
-
-                    <div className="text-[11px] text-slate-500 truncate">
-                      {amb.patientSummary.chiefComplaint}
-                    </div>
-
-                    <div className="pt-1 border-t border-slate-200 dark:border-slate-800/60">
-                      <select
-                        value={currentDoc?.id || ""}
-                        onChange={e => handleAssignAmbulanceDoc(amb.id, e.target.value)}
-                        className={`w-full p-1.5 text-xs rounded-lg border cursor-pointer font-medium ${
-                          isDark ? 'bg-slate-900 border-slate-700 text-cyan-300' : 'bg-white border-slate-300 text-blue-900'
-                        }`}
-                      >
-                        <option value="">Choose Assigned Doctor...</option>
-                        {doctors.map(d => (
-                          <option key={d.id} value={d.id}>
-                            {d.name} ({d.specialty.split(' ')[0]})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          )}
 
           {/* Main Doctor Roster Grid */}
           <div className="space-y-4">
@@ -340,10 +340,10 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
                 <button
                   key={spec}
                   onClick={() => setSelectedSpecialty(spec)}
-                  className={`px-3 py-1 rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`px-3 py-1.5 rounded-xl whitespace-nowrap cursor-pointer transition-all ${
                     selectedSpecialty === spec
-                      ? isDark ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-blue-600 text-white font-semibold'
-                      : isDark ? 'bg-slate-900/60 text-slate-400 hover:text-slate-200' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                      ? isDark ? 'bg-teal-500 text-slate-950 font-bold shadow-xs' : 'bg-teal-600 text-white font-semibold shadow-xs'
+                      : isDark ? 'bg-[#0C1322]/80 border border-slate-800/80 text-slate-400 hover:text-slate-200' : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {spec === 'all' ? 'All Specialties' : spec.split(' ')[0]}
@@ -352,13 +352,13 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
             </div>
 
             {/* Doctor Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {filteredDoctors.map(doctor => {
                 const assignedPatientsList = patients.filter(p => doctor.currentPatientIds.includes(p.id) || p.assignedDoctorId === doctor.id);
                 const loadPercent = Math.round((assignedPatientsList.length / doctor.maxPatientLoad) * 100);
 
                 return (
-                  <div key={doctor.id} className={`p-5 rounded-2xl border space-y-4 ${cardBg}`}>
+                  <div key={doctor.id} className={`p-6 rounded-2xl border space-y-4 transition-colors hover:border-teal-500/40 ${cardBg}`}>
                     {/* Doctor Card Header */}
                     <div className="flex items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800/80 pb-3">
                       <div>
@@ -368,16 +368,16 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
                           </span>
                           <span className="text-xs text-slate-400">{doctor.title}</span>
                         </div>
-                        <div className={`text-xs ${isDark ? 'text-cyan-400' : 'text-blue-700'} font-medium mt-0.5`}>
+                        <div className="text-xs text-teal-600 dark:text-teal-400 font-medium mt-0.5">
                           {doctor.specialty}
                         </div>
                       </div>
 
                       {/* Status Badge */}
-                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                        doctor.status === 'Available' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20' :
-                        doctor.status === 'Assigned / In Bay' ? 'bg-blue-500/10 text-blue-600 dark:text-cyan-400 border border-blue-500/20' :
-                        'bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20'
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        doctor.status === 'Available' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' :
+                        doctor.status === 'Assigned / In Bay' ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20' :
+                        'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20'
                       }`}>
                         {doctor.status}
                       </span>
@@ -385,9 +385,9 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
 
                     {/* Location & Caseload Progress */}
                     <div className="space-y-2 text-xs">
-                      <div className="flex items-center justify-between text-slate-500">
+                      <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                         <span className="flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-blue-500 dark:text-cyan-400" />
+                          <MapPin className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                           <span>{doctor.activeLocation}</span>
                         </span>
                         <span className="font-mono text-slate-400">{doctor.pager}</span>
@@ -395,16 +395,16 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
 
                       {/* Caseload Bar */}
                       <div className="space-y-1">
-                        <div className="flex justify-between text-[11px] text-slate-500">
+                        <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
                           <span>Patient Caseload</span>
-                          <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
+                          <span className="font-mono font-bold text-slate-700 dark:text-slate-300 tabular-nums">
                             {assignedPatientsList.length} / {doctor.maxPatientLoad}
                           </span>
                         </div>
                         <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all ${
-                              loadPercent >= 100 ? 'bg-rose-500' : 'bg-blue-600 dark:bg-cyan-500'
+                              loadPercent >= 100 ? 'bg-rose-500' : 'bg-gradient-to-r from-teal-500 to-emerald-400'
                             }`}
                             style={{ width: `${Math.min(loadPercent, 100)}%` }}
                           />

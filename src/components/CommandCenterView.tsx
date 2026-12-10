@@ -1,10 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import { initialBeds, initialBloodInventory } from '../data/mockDiagnosticData';
-import { loadAmbulanceDispatches } from '../utils/ambulanceStorage';
+import { loadAmbulanceDispatches, fetchRemoteAmbulances, saveAmbulanceDispatches } from '../utils/ambulanceStorage';
 import { initialDoctors } from '../data/mockDoctorData';
-import { SimpleGuideBanner } from './SimpleGuideBanner';
+import {
+  autoHandleDispatchesWithJarvis,
+  autoOptimizeResourcesWithJarvis,
+  loadJarvisLogs,
+  JarvisLogEntry,
+} from '../utils/jarvisEngine';
+import { speakAsAura } from '../utils/auraVoice';
 import { ActiveTab, AmbulanceDispatch } from '../types/aura';
-import { ShieldCheck, BedDouble, Droplet, Users, Bell, MapPin, Truck, ArrowRight, Stethoscope, Clock, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
+import { BedDouble, Droplet, Bell, MapPin, Truck, Stethoscope, Clock, CheckCircle2, ChevronDown, ChevronUp, ArrowRight, Cpu, Volume2 } from 'lucide-react';
 
 interface CommandCenterViewProps {
   isDark?: boolean;
@@ -13,28 +19,86 @@ interface CommandCenterViewProps {
   onNavigateToTab?: (tab: ActiveTab) => void;
 }
 
-export const CommandCenterView: React.FC<CommandCenterViewProps> = ({ 
-  isDark = false, 
+type WardKey = 'icu' | 'isolation' | 'trauma' | 'stepdown';
+
+export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
+  isDark = false,
   onNavigateToAmbulances,
   onNavigateToDoctors,
-  onNavigateToTab 
+  onNavigateToTab
 }) => {
   const [fleet, setFleet] = useState<AmbulanceDispatch[]>([]);
+  const [jarvisLogs, setJarvisLogs] = useState<JarvisLogEntry[]>(() => loadJarvisLogs());
+  const [selectedWard, setSelectedWard] = useState<WardKey | null>(null);
+  const [rightPanelTab, setRightPanelTab] = useState<'jarvis' | 'doctors'>('jarvis');
+  const [actionToast, setActionToast] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState<string>(() =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  );
+
+  // Compute autonomous beds & blood state via JARVIS on mount
+  const [{ nextBeds: autoBeds, nextBlood: autoBlood }] = useState(() =>
+    autoOptimizeResourcesWithJarvis(initialBeds, initialBloodInventory, [], loadAmbulanceDispatches())
+  );
 
   useEffect(() => {
-    const sync = () => {
-      setFleet(loadAmbulanceDispatches());
+    const processFleet = (incoming: AmbulanceDispatch[]) => {
+      const { updated, changed } = autoHandleDispatchesWithJarvis(incoming);
+      setFleet(updated);
+      if (changed) {
+        saveAmbulanceDispatches(updated);
+      }
+      setJarvisLogs(loadJarvisLogs());
     };
-    sync();
-    window.addEventListener('aura_ambulance_sync', sync);
-    return () => window.removeEventListener('aura_ambulance_sync', sync);
+
+    processFleet(loadAmbulanceDispatches());
+
+    const syncRemote = async () => {
+      const remote = await fetchRemoteAmbulances();
+      if (remote) {
+        processFleet(remote);
+      }
+    };
+    syncRemote();
+
+    const pollId = window.setInterval(syncRemote, 1500);
+    const timeInterval = window.setInterval(() => {
+      setCurrentTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    }, 30000);
+
+    const onSync = () => processFleet(loadAmbulanceDispatches());
+    const onLog = () => setJarvisLogs(loadJarvisLogs());
+
+    window.addEventListener('aura_ambulance_sync', onSync);
+    window.addEventListener('aura_jarvis_log', onLog);
+    return () => {
+      window.clearInterval(pollId);
+      window.clearInterval(timeInterval);
+      window.removeEventListener('aura_ambulance_sync', onSync);
+      window.removeEventListener('aura_jarvis_log', onLog);
+    };
   }, []);
 
-  const totalBeds = initialBeds.length;
-  const occupiedBeds = initialBeds.filter(b => b.status === 'Occupied').length;
+  const showToast = (msg: string) => {
+    setActionToast(msg);
+    window.setTimeout(() => setActionToast(null), 3200);
+  };
+
+  const handleVoiceBriefing = () => {
+    const emsSummary = closestAmbulance
+      ? `One incoming ambulance, ${closestAmbulance.callSign}, arriving in ${closestAmbulance.etaMins} minutes for ${closestAmbulance.patientSummary.chiefComplaint}. Trauma Bay and ${closestAmbulance.requiredResources.assignedDoctorName || 'specialist lead'} are mobilized.`
+      : 'No inbound ambulances at this moment. E M S radar is standing by.';
+    const briefing = `AURA operational report. ${openBeds} of ${totalBeds} hospital beds are open. ${availableDocs} specialists are ready on shift, and ${totalOminus} units of O negative blood are in reserve. ${emsSummary}`;
+    speakAsAura(briefing, { interrupt: true });
+    showToast('AURA is delivering a live voice briefing.');
+  };
+
+  const totalBeds = autoBeds.length;
+  const occupiedBeds = autoBeds.filter(b => b.status === 'Occupied').length;
+  const openBeds = totalBeds - occupiedBeds;
   const occupancyRate = Math.round((occupiedBeds / totalBeds) * 100);
 
-  const totalOminus = initialBloodInventory.find(b => b.bloodType === 'O-')?.prbcUnits || 0;
+  const totalOminus = autoBlood.find(b => b.bloodType === 'O-')?.prbcUnits || 0;
   const inboundUnits = fleet.filter(u => u.status === 'Inbound to Hospital');
   const availableDocs = initialDoctors.filter(d => d.status === 'Available').length;
   const closestAmbulance = inboundUnits[0] || fleet[0];
@@ -49,341 +113,423 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     }
   };
 
-  const cardBg = isDark ? 'bg-slate-900/40 border-slate-800/80' : 'bg-white border-slate-200/80 shadow-xs';
+  const wards: { key: WardKey; name: string; open: number; total: number; note: string; beds: typeof autoBeds }[] = [
+    {
+      key: 'icu',
+      name: 'ICU Floor',
+      open: autoBeds.filter(b => b.ward.includes('ICU') && b.status === 'Available').length,
+      total: autoBeds.filter(b => b.ward.includes('ICU')).length,
+      note: 'AURA balanced · Ventilators ready',
+      beds: autoBeds.filter(b => b.ward.includes('ICU')),
+    },
+    {
+      key: 'isolation',
+      name: 'Isolation Suites',
+      open: autoBeds.filter(b => b.ward.includes('Isolation') && b.status === 'Available').length,
+      total: autoBeds.filter(b => b.ward.includes('Isolation')).length,
+      note: 'HEPA negative-pressure locked',
+      beds: autoBeds.filter(b => b.ward.includes('Isolation')),
+    },
+    {
+      key: 'trauma',
+      name: 'Trauma & ED Bays',
+      open: autoBeds.filter(b => (b.ward.includes('Trauma') || b.ward.includes('Emergency')) && b.status === 'Available').length,
+      total: autoBeds.filter(b => b.ward.includes('Trauma') || b.ward.includes('Emergency')).length,
+      note: closestAmbulance ? `Auto-mobilized for ${closestAmbulance.callSign}` : 'Auto-standby for EMS intake',
+      beds: autoBeds.filter(b => b.ward.includes('Trauma') || b.ward.includes('Emergency')),
+    },
+    {
+      key: 'stepdown',
+      name: 'Step-Down & Telemetry',
+      open: autoBeds.filter(b => !b.ward.includes('ICU') && !b.ward.includes('Isolation') && !b.ward.includes('Trauma') && !b.ward.includes('Emergency') && b.status === 'Available').length,
+      total: autoBeds.filter(b => !b.ward.includes('ICU') && !b.ward.includes('Isolation') && !b.ward.includes('Trauma') && !b.ward.includes('Emergency')).length,
+      note: 'Continuous telemetry active',
+      beds: autoBeds.filter(b => !b.ward.includes('ICU') && !b.ward.includes('Isolation') && !b.ward.includes('Trauma') && !b.ward.includes('Emergency')),
+    },
+  ];
+
+  const cardBg = isDark
+    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
+    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+  const subCardBg = isDark
+    ? 'bg-[#080D17]/80 border-slate-800/75'
+    : 'bg-slate-50/90 border-slate-200/80';
   const headingColor = isDark ? 'text-white' : 'text-slate-900';
-  const mutedTextColor = isDark ? 'text-slate-400' : 'text-slate-600';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      {/* Clean Executive Header */}
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+      {/* Executive Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-blue-600 dark:text-cyan-400 mb-1 font-semibold">
-            <span>Hospital Operations Command</span>
-            <span aria-hidden="true">·</span>
-            <span>Live Executive Matrix</span>
-          </div>
-          <h1 className={`text-2xl font-bold tracking-tight ${headingColor} flex items-center gap-3`}>
-            <span>Central Operations Dashboard</span>
-            <span className="text-xs font-normal px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-              ● All Systems Nominal
-            </span>
+          <p className="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400 font-semibold mb-1">
+            AURA Autonomous Hospital Core
+          </p>
+          <h1 className={`text-2xl sm:text-3xl font-bold tracking-tight ${headingColor}`}>
+            Central Operations
           </h1>
         </div>
 
-        {/* Clean Meta Stats Pill */}
-        <div className="flex items-center gap-2 text-xs font-mono text-slate-500">
-          <span className={`px-3 py-1.5 rounded-lg border ${
-            isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-100 border-slate-200'
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            onClick={handleVoiceBriefing}
+            className="inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-1.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 text-teal-600 dark:text-teal-300 border border-teal-500/30 cursor-pointer transition-colors"
+          >
+            <Volume2 className="w-3.5 h-3.5 text-teal-500" />
+            <span>AURA Voice Briefing</span>
+          </button>
+          <span className="inline-flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
+            <Cpu className="w-3.5 h-3.5 animate-pulse" />
+            Autopilot Active
+          </span>
+          <span className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border text-xs font-mono ${
+            isDark ? 'bg-[#0C1322]/85 border-slate-800/80 text-slate-300' : 'bg-white border-slate-200 text-slate-700 shadow-xs'
           }`}>
-            Local Time: <strong className={headingColor}>03:52 UTC-7</strong>
+            <Clock className="w-3.5 h-3.5 text-teal-500" />
+            <span className="tabular-nums font-semibold">{currentTime}</span>
           </span>
         </div>
       </div>
 
-      {/* Clean Collapsible Quick Guide */}
-      <SimpleGuideBanner onNavigateTab={handleTabRoute} isDark={isDark} />
-
-      {/* Hero Metric Cards (4 Clean Columns) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Bed Availability */}
-        <div className={`p-5 rounded-2xl border transition-all ${cardBg}`}>
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-2">
-            <span>Bed Availability</span>
-            <BedDouble className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
-          </div>
-          <div className={`text-2xl font-bold font-mono ${headingColor}`}>
-            {totalBeds - occupiedBeds} <span className="text-sm font-normal text-slate-400">/ {totalBeds} Beds Open</span>
-          </div>
-          <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden mt-3 mb-2">
-            <div className="bg-blue-600 dark:bg-cyan-500 h-full rounded-full transition-all" style={{ width: `${occupancyRate}%` }} />
-          </div>
-          <div className="text-[11px] text-slate-500">
-            {occupancyRate}% hospital occupancy
-          </div>
+      {/* Feedback Toast */}
+      {actionToast && (
+        <div className={`p-4 rounded-2xl border text-sm flex items-center gap-2.5 ${
+          isDark ? 'bg-teal-950/50 border-teal-500/40 text-teal-200' : 'bg-teal-50 border-teal-200 text-teal-900'
+        }`}>
+          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+          <span>{actionToast}</span>
         </div>
+      )}
 
-        {/* Inbound Ambulances */}
-        <div 
-          onClick={onNavigateToAmbulances}
-          className={`p-5 rounded-2xl border transition-all cursor-pointer hover:border-rose-500/50 ${cardBg}`}
+      {/* Row 1: 4 Spacious KPI Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+        <button
+          type="button"
+          onClick={() => handleTabRoute('resources')}
+          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-teal-500/50 hover:-translate-y-0.5 ${cardBg}`}
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-2">
-            <span>Incoming Ambulances</span>
-            <Truck className="w-4 h-4 text-rose-500" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400">
-            {inboundUnits.length} <span className="text-sm font-normal text-slate-400">Inbound</span>
-          </div>
-          <div className="text-[11px] text-slate-500 mt-3 flex items-center justify-between">
-            <span>
-              {closestAmbulance ? `Next: ${closestAmbulance.callSign}` : "No Active Dispatches"}
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Open Beds</span>
+            <span className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
+              <BedDouble className="w-5 h-5" />
             </span>
-            {closestAmbulance ? (
-              <span className="font-semibold text-rose-600 dark:text-rose-400">ETA {closestAmbulance.etaMins}m</span>
-            ) : (
-              <span className="text-blue-600 dark:text-cyan-400 font-medium">+ Add</span>
-            )}
           </div>
-        </div>
+          <div className={`text-3xl font-bold font-mono tabular-nums ${headingColor}`}>
+            {openBeds} <span className="text-sm font-normal text-slate-400">/ {totalBeds}</span>
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+            {occupancyRate}% occupied · Auto-balanced
+          </div>
+        </button>
 
-        {/* Doctors on Duty */}
-        <div 
-          onClick={onNavigateToDoctors}
-          className={`p-5 rounded-2xl border transition-all cursor-pointer hover:border-blue-500/50 ${cardBg}`}
+        <button
+          type="button"
+          onClick={onNavigateToAmbulances}
+          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-rose-500/50 hover:-translate-y-0.5 ${cardBg}`}
         >
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-2">
-            <span>Doctors on Duty</span>
-            <Stethoscope className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Inbound Ambulances</span>
+            <span className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
+              <Truck className="w-5 h-5" />
+            </span>
           </div>
-          <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400">
-            {availableDocs} <span className="text-sm font-normal text-slate-400">/ {initialDoctors.length} Ready</span>
+          <div className="text-3xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400">
+            {inboundUnits.length}
           </div>
-          <div className="text-[11px] text-slate-500 mt-3 flex items-center justify-between">
-            <span>All acute codes covered</span>
-            <span className="text-blue-600 dark:text-cyan-400 font-medium">Manage &rarr;</span>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2 truncate">
+            {closestAmbulance ? `Auto-staged: ${closestAmbulance.callSign} (${closestAmbulance.etaMins}m)` : 'Radar monitoring EMS corridor'}
           </div>
-        </div>
+        </button>
 
-        {/* Universal Blood Reserves */}
-        <div className={`p-5 rounded-2xl border transition-all ${cardBg}`}>
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 mb-2">
-            <span>Emergency O- Blood</span>
-            <Droplet className="w-4 h-4 text-rose-500" />
+        <button
+          type="button"
+          onClick={onNavigateToDoctors}
+          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-sky-500/50 hover:-translate-y-0.5 ${cardBg}`}
+        >
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Doctors on Shift</span>
+            <span className="p-2.5 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400">
+              <Stethoscope className="w-5 h-5" />
+            </span>
           </div>
-          <div className="text-2xl font-bold font-mono text-amber-600 dark:text-amber-400">
-            {totalOminus} <span className="text-sm font-normal text-slate-400">Units Available</span>
+          <div className="text-3xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+            {availableDocs} <span className="text-sm font-normal text-slate-400">/ {initialDoctors.length}</span>
           </div>
-          <div className="text-[11px] text-slate-500 mt-3">
-            Universal donor supply replenished
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+            Auto-matched to active cases
           </div>
-        </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleTabRoute('resources')}
+          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-amber-500/50 hover:-translate-y-0.5 ${cardBg}`}
+        >
+          <div className="flex items-center justify-between mb-4">
+            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">O- Blood Supply</span>
+            <span className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <Droplet className="w-5 h-5" />
+            </span>
+          </div>
+          <div className="text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+            {totalOminus} <span className="text-sm font-normal text-slate-400">Units</span>
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+            Reserves monitored automatically
+          </div>
+        </button>
       </div>
 
-      {/* Main Clean 2-Column Dashboard */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Priority Inbound Ambulance & Bed Capacity (7 Cols) */}
+      {/* Row 2: Main 2-Column Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column (7 Cols): Autonomous EMS Mobilization + Ward Capacity */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Priority Inbound Alert Card (Dynamic or Empty Prompt) */}
+          {/* Autonomous Inbound EMS Card */}
           {closestAmbulance ? (
-            <div className={`p-5 rounded-2xl border space-y-4 ${
-              isDark ? 'bg-rose-950/20 border-rose-900/40' : 'bg-rose-50/60 border-rose-200'
+            <div className={`p-6 rounded-2xl border space-y-4 ${
+              isDark
+                ? 'bg-gradient-to-br from-rose-950/35 via-[#0C1322]/90 to-[#0C1322] border-rose-500/35'
+                : 'bg-gradient-to-br from-rose-50/90 to-white border-rose-200'
             }`}>
-              <div className="flex items-center justify-between border-b border-rose-200 dark:border-rose-900/40 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-lg bg-rose-600 text-white shadow-xs">
-                    <Truck className="w-4 h-4" />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-rose-600 text-white">
+                    <Truck className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 uppercase font-mono">
-                      Priority Pre-Arrival Alert
+                    <div className="flex items-center gap-2 text-xs font-mono font-semibold text-teal-600 dark:text-teal-400 uppercase">
+                      <span className="h-2 w-2 rounded-full bg-teal-500 animate-ping" />
+                      AURA Auto-Mobilized Bay
                     </div>
-                    <h3 className={`text-base font-bold ${headingColor}`}>
+                    <h2 className={`text-lg font-bold ${headingColor}`}>
                       {closestAmbulance.callSign} · Arriving in {closestAmbulance.etaMins} mins
-                    </h3>
+                    </h2>
                   </div>
                 </div>
 
                 {onNavigateToAmbulances && (
                   <button
                     onClick={onNavigateToAmbulances}
-                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium rounded-lg transition-colors cursor-pointer shadow-xs whitespace-nowrap"
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
                   >
-                    View Dispatch
+                    Inspect Telemetry
                   </button>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div className={`p-3 rounded-xl border ${
-                  isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-white border-slate-200'
-                }`}>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Patient Scenario</span>
-                  <strong className={headingColor}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div className={`p-3.5 rounded-xl border ${subCardBg}`}>
+                  <div className="text-xs text-slate-400 mb-0.5">Patient Scenario</div>
+                  <div className={`font-semibold ${headingColor}`}>
                     {closestAmbulance.patientSummary.gender}, {closestAmbulance.patientSummary.age}y · {closestAmbulance.patientSummary.chiefComplaint}
-                  </strong>
-                  {closestAmbulance.patientSummary.notes && (
-                    <div className="text-[11px] text-slate-500 mt-1 line-clamp-2">
-                      {closestAmbulance.patientSummary.notes}
-                    </div>
-                  )}
+                  </div>
                 </div>
-
-                <div className={`p-3 rounded-xl border ${
-                  isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-white border-slate-200'
-                }`}>
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Assigned Receiving Bay</span>
-                  <strong className="text-blue-600 dark:text-cyan-400">
-                    {closestAmbulance.requiredResources.destinationBay}
-                  </strong>
-                  <div className="text-[11px] text-slate-500 mt-1">
-                    Pre-assigned: {closestAmbulance.requiredResources.assignedDoctorName || "Trauma Attending"}
+                <div className={`p-3.5 rounded-xl border ${subCardBg}`}>
+                  <div className="text-xs text-slate-400 mb-0.5">Auto-Assigned Bay & Lead</div>
+                  <div className="font-semibold text-teal-600 dark:text-teal-400">
+                    {closestAmbulance.requiredResources.destinationBay} · {closestAmbulance.requiredResources.assignedDoctorName || 'Dr. Elena Rostova'}
                   </div>
                 </div>
               </div>
             </div>
           ) : (
-            <div className={`p-6 rounded-2xl border text-center space-y-3 ${cardBg}`}>
-              <div className="p-3 rounded-full bg-slate-100 dark:bg-slate-800 w-12 h-12 mx-auto flex items-center justify-center text-slate-500">
-                <Truck className="w-6 h-6" />
+            <div className={`p-6 rounded-2xl border flex items-center justify-between gap-4 ${cardBg}`}>
+              <div className="flex items-center gap-3.5">
+                <div className="p-3 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 shrink-0">
+                  <Cpu className="w-5 h-5 animate-pulse" />
+                </div>
+                <div>
+                  <h2 className={`text-sm font-bold ${headingColor}`}>AURA EMS Radar Standing By</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Continuously listening to the EMS corridor. Incoming ambulances will automatically mobilize bays, equipment, and specialists.
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className={`text-sm font-bold ${headingColor}`}>No Inbound Ambulances Active</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  All trauma and resuscitation bays are currently available and cleared.
-                </p>
-              </div>
-              {onNavigateToAmbulances && (
-                <button
-                  onClick={onNavigateToAmbulances}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl cursor-pointer shadow-xs"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Log Real Inbound Ambulance</span>
-                </button>
-              )}
             </div>
           )}
 
-          {/* Hospital Ward Capacity Summary */}
-          <div className={`p-5 rounded-2xl border space-y-4 ${cardBg}`}>
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
+          {/* Clean Interactive Ward Capacity List */}
+          <div className={`p-6 rounded-2xl border space-y-4 ${cardBg}`}>
+            <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
-                <h3 className={`text-sm font-bold ${headingColor}`}>
-                  Hospital Wards & Bed Status
-                </h3>
+                <MapPin className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <h2 className={`text-base font-bold ${headingColor}`}>Autonomous Ward Capacity</h2>
               </div>
-              <span className="text-xs font-mono text-slate-400">Capacity Overview</span>
+              <button
+                onClick={() => handleTabRoute('resources')}
+                className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <span>View Matrix</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
-              <div className={`p-3 rounded-xl border ${
-                isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <span className="text-slate-400 text-[10px] block">ICU Floor</span>
-                <strong className={headingColor}>2 / 4 Open</strong>
-                <div className="text-[10px] text-emerald-500 mt-1">Ventilators Ready</div>
-              </div>
+            <div className="space-y-2.5">
+              {wards.map((ward) => {
+                const isSelected = selectedWard === ward.key;
+                const fillPct = ward.total > 0 ? Math.round(((ward.total - ward.open) / ward.total) * 100) : 0;
 
-              <div className={`p-3 rounded-xl border ${
-                isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <span className="text-slate-400 text-[10px] block">Isolation Suite</span>
-                <strong className="text-blue-600 dark:text-cyan-400">1 / 3 Open</strong>
-                <div className="text-[10px] text-slate-400 mt-1">Negative-Pressure</div>
-              </div>
+                return (
+                  <div key={ward.key} className={`rounded-xl border transition-colors ${subCardBg}`}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWard(isSelected ? null : ward.key)}
+                      className="w-full p-4 flex items-center justify-between gap-4 text-left cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span className={`text-sm font-semibold ${headingColor}`}>{ward.name}</span>
+                          <span className="text-xs font-mono font-bold text-teal-600 dark:text-teal-400">
+                            {ward.open} / {ward.total} Open
+                          </span>
+                        </div>
+                        <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                          <div
+                            className="bg-gradient-to-r from-teal-500 to-emerald-400 h-full rounded-full"
+                            style={{ width: `${fillPct}%` }}
+                          />
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">{ward.note}</div>
+                      </div>
+                      <span className="text-slate-400 shrink-0">
+                        {isSelected ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </span>
+                    </button>
 
-              <div className={`p-3 rounded-xl border ${
-                isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <span className="text-slate-400 text-[10px] block">Trauma Bay</span>
-                <strong className={closestAmbulance ? "text-rose-500" : "text-emerald-500"}>
-                  {closestAmbulance ? "Bay 1 Staged" : "Available"}
-                </strong>
-                <div className="text-[10px] text-slate-400 mt-1">
-                  {closestAmbulance ? `Prepped for ${closestAmbulance.callSign}` : "Cleared for intakes"}
-                </div>
-              </div>
-
-              <div className={`p-3 rounded-xl border ${
-                isDark ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <span className="text-slate-400 text-[10px] block">Step-Down</span>
-                <strong className={headingColor}>1 / 3 Open</strong>
-                <div className="text-[10px] text-slate-400 mt-1">Continuous Monitoring</div>
-              </div>
+                    {isSelected && (
+                      <div className="px-4 pb-4 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2 border-t border-slate-200 dark:border-slate-800/70">
+                        {ward.beds.map((b) => (
+                          <div
+                            key={b.id}
+                            className={`p-2.5 rounded-lg border flex items-center justify-between text-xs ${
+                              isDark ? 'bg-[#0C1322] border-slate-800' : 'bg-white border-slate-200'
+                            }`}
+                          >
+                            <div>
+                              <span className={`font-mono font-bold ${headingColor}`}>{b.id}</span>
+                              <div className="text-[11px] text-slate-500 truncate max-w-[150px]">
+                                {b.patientName || 'Ready for intake'}
+                              </div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              b.status === 'Available'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                            }`}>
+                              {b.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
 
-        {/* Right Column: Live Operations Feed & Doctor Quick Roster (5 Cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          {/* Doctor On-Duty Quick Strip */}
-          <div className={`p-5 rounded-2xl border space-y-3 ${cardBg}`}>
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
-              <div className="flex items-center gap-2">
-                <Stethoscope className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
-                <h3 className={`text-sm font-bold ${headingColor}`}>
-                  Specialist Doctors on Shift
-                </h3>
+        {/* Right Column (5 Cols): JARVIS Autonomous Decisions Log & Specialists */}
+        <div className="lg:col-span-5">
+          <div className={`p-6 rounded-2xl border space-y-5 ${cardBg}`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className={`flex items-center gap-1 p-1 rounded-xl border text-xs font-medium ${
+                isDark ? 'bg-[#080D17] border-slate-800' : 'bg-slate-100 border-slate-200'
+              }`}>
+                <button
+                  onClick={() => setRightPanelTab('jarvis')}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-all ${
+                    rightPanelTab === 'jarvis'
+                      ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  AURA Actions
+                </button>
+                <button
+                  onClick={() => setRightPanelTab('doctors')}
+                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-all ${
+                    rightPanelTab === 'doctors'
+                      ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  Doctors ({availableDocs} Ready)
+                </button>
               </div>
-              {onNavigateToDoctors && (
+
+              {rightPanelTab === 'doctors' && onNavigateToDoctors && (
                 <button
                   onClick={onNavigateToDoctors}
-                  className="text-xs text-blue-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
                 >
-                  Manage Roster &rarr;
+                  Full Roster &rarr;
                 </button>
               )}
             </div>
 
-            <div className="space-y-2 text-xs">
-              {initialDoctors.slice(0, 3).map(doc => (
-                <div 
-                  key={doc.id}
-                  className={`p-2.5 rounded-xl border flex items-center justify-between ${
-                    isDark ? 'bg-slate-950/40 border-slate-800/80' : 'bg-slate-50 border-slate-200/70'
-                  }`}
-                >
-                  <div>
-                    <strong className={headingColor}>{doc.name}</strong>
-                    <div className="text-[11px] text-slate-400">{doc.specialty}</div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                    doc.status === 'Available' ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' :
-                    doc.status === 'Assigned / In Bay' ? 'bg-blue-500/10 text-blue-600 dark:text-cyan-400' :
-                    'bg-purple-500/10 text-purple-600 dark:text-purple-400'
-                  }`}>
-                    {doc.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Live Hospital Activity Stream (Dynamic from Real Data) */}
-          <div className={`p-5 rounded-2xl border space-y-3 ${cardBg}`}>
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
-              <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-blue-500 dark:text-cyan-400" />
-                <h3 className={`text-sm font-bold ${headingColor}`}>
-                  Live Activity Stream
-                </h3>
-              </div>
-              <span className="text-xs font-mono text-slate-400">Real-Time</span>
-            </div>
-
-            <div className="space-y-2.5 text-xs">
-              {fleet.length > 0 ? (
-                fleet.map(u => (
-                  <div key={u.id} className="flex items-start gap-2.5 text-slate-600 dark:text-slate-300">
-                    <span className="h-2 w-2 rounded-full bg-rose-500 mt-1.5 shrink-0" />
-                    <div>
-                      <strong className={headingColor}>{u.callSign} (ETA {u.etaMins}m):</strong> {u.patientSummary.chiefComplaint}. Staged for {u.requiredResources.destinationBay}.
+            {rightPanelTab === 'jarvis' ? (
+              <div className="space-y-2.5 text-sm">
+                {jarvisLogs.slice(0, 6).map(log => (
+                  <div key={log.id} className={`p-3.5 rounded-xl border flex items-start gap-3 ${subCardBg}`}>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold mt-0.5 shrink-0 ${
+                      log.category === 'EMS'
+                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                        : log.category === 'BEDS'
+                          ? 'bg-teal-500/15 text-teal-600 dark:text-teal-400'
+                          : log.category === 'BLOOD'
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            : 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                    }`}>
+                      {log.category}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className={`text-xs leading-relaxed ${headingColor}`}>{log.message}</div>
+                      <div className="text-[10px] font-mono text-slate-400 mt-1">Executed at {log.time}</div>
                     </div>
                   </div>
-                ))
-              ) : (
-                <div className="text-slate-500 italic py-2">
-                  No active ambulance dispatches. Systems standing by for real intakes.
-                </div>
-              )}
-
-              <div className="flex items-start gap-2.5 text-slate-600 dark:text-slate-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
-                <div>
-                  <strong className={headingColor}>Isolation Room 201:</strong> Negative pressure air filters verified active.
-                </div>
+                ))}
               </div>
-
-              <div className="flex items-start gap-2.5 text-slate-600 dark:text-slate-300">
-                <span className="h-2 w-2 rounded-full bg-blue-500 mt-1.5 shrink-0" />
-                <div>
-                  <strong className={headingColor}>Blood Bank:</strong> Universal O- blood reserve monitored and ready.
-                </div>
+            ) : (
+              <div className="space-y-2.5 text-sm">
+                {initialDoctors.slice(0, 5).map(doc => (
+                  <div
+                    key={doc.id}
+                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${subCardBg}`}
+                  >
+                    <div className="min-w-0">
+                      <div className={`font-semibold truncate ${headingColor}`}>{doc.name}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{doc.specialty}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        doc.status === 'Available'
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                          : doc.status === 'Assigned / In Bay'
+                            ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20'
+                            : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20'
+                      }`}>
+                        {doc.status}
+                      </span>
+                      <button
+                        onClick={() => {
+                          const msg = `Dispatching stat callback to ${doc.name} on ${doc.pager}.`;
+                          speakAsAura(msg, { interrupt: true });
+                          showToast(`AURA dispatched stat callback to ${doc.name} (${doc.pager}).`);
+                        }}
+                        title={`Page ${doc.name}`}
+                        className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                          isDark
+                            ? 'bg-slate-900 border-slate-700 text-teal-400 hover:bg-teal-500/15'
+                            : 'bg-white border-slate-200 text-teal-700 hover:bg-teal-50'
+                        }`}
+                      >
+                        <Bell className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

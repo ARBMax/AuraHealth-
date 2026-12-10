@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { HelpCircle, ChevronDown, ChevronUp, Truck, BedDouble, Stethoscope, ArrowRight, X, Info } from 'lucide-react';
+import { Truck, BedDouble, Stethoscope, ArrowRight, X } from 'lucide-react';
 import { ActiveTab } from '../types/aura';
 
 interface SimpleGuideBannerProps {
@@ -14,42 +14,45 @@ export const SimpleGuideBanner: React.FC<SimpleGuideBannerProps> = ({ onNavigate
     <div className="w-full">
       {/* Sleek Minimal Trigger Banner */}
       {!isOpen ? (
-        <div className={`px-4 py-3 rounded-xl border flex items-center justify-between text-xs transition-colors ${
-          isDark 
-            ? 'bg-slate-900/40 border-slate-800/80 text-slate-300 hover:border-slate-700' 
-            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 shadow-xs'
+        <div className={`px-4 py-3 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs transition-all ${
+          isDark
+            ? 'bg-[#0C1322]/75 border-slate-800/80 text-slate-300 hover:border-teal-500/30 shadow-md shadow-black/15'
+            : 'bg-white border-slate-200/90 text-slate-700 hover:border-teal-300 shadow-xs'
         }`}>
           <div className="flex items-center gap-2.5">
-            <span className="flex h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-teal-500" />
+            </span>
             <span className="font-medium">
-              New to AuraHealth? Understand the 3-step hospital flow: Ambulances &rarr; Resources &rarr; Doctors.
+              Hospital Workflow: <span className="text-teal-600 dark:text-teal-400 font-semibold">Inbound Ambulances</span> &rarr; <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Resource Staging</span> &rarr; <span className="text-sky-600 dark:text-sky-400 font-semibold">Specialist Allocation</span>
             </span>
           </div>
           <button
             onClick={() => setIsOpen(true)}
-            className={`px-3 py-1 rounded-lg font-medium text-xs cursor-pointer transition-colors ${
-              isDark 
-                ? 'bg-slate-800 text-cyan-300 hover:bg-slate-700' 
-                : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+            className={`px-3.5 py-1.5 rounded-xl font-semibold text-xs cursor-pointer transition-all shrink-0 ${
+              isDark
+                ? 'bg-teal-500/15 text-teal-300 border border-teal-500/30 hover:bg-teal-500/25'
+                : 'bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100'
             }`}
           >
-            Show Quick Guide
+            Quick Guide
           </button>
         </div>
       ) : (
         /* Expanded Clean Modal/Card */
         <div className={`p-5 rounded-2xl border space-y-4 transition-all ${
-          isDark ? 'bg-slate-900/90 border-slate-800 text-slate-200 shadow-xl' : 'bg-white border-blue-100 text-slate-800 shadow-md'
+          isDark
+            ? 'bg-[#0C1322]/95 border-teal-500/30 text-slate-200 shadow-xl shadow-black/30'
+            : 'bg-white border-teal-200 text-slate-800 shadow-md'
         }`}>
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800/80 pb-3">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                How AuraHealth Works (3 Simple Steps)
-              </span>
-            </div>
+            <span className="font-bold text-sm text-slate-900 dark:text-white">
+              How AuraHealth Works (3 Simple Steps)
+            </span>
             <button
               onClick={() => setIsOpen(false)}
-              className="p-1 rounded-md text-slate-400 hover:text-slate-200 cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
               title="Close guide"
             >
               <X className="w-4 h-4" />
@@ -60,18 +63,22 @@ export const SimpleGuideBanner: React.FC<SimpleGuideBannerProps> = ({ onNavigate
             {/* Step 1 */}
             <div
               onClick={() => onNavigateTab('ambulances')}
-              className={`p-3.5 rounded-xl border space-y-2 cursor-pointer transition-all hover:scale-[1.01] ${
-                isDark ? 'bg-slate-950/50 border-slate-800/80 hover:border-blue-500/50' : 'bg-slate-50 border-slate-200/80 hover:border-blue-300'
+              className={`p-4 rounded-xl border space-y-2 cursor-pointer transition-all hover:-translate-y-0.5 ${
+                isDark
+                  ? 'bg-[#080D17]/80 border-slate-800/80 hover:border-teal-500/50'
+                  : 'bg-slate-50/90 border-slate-200/80 hover:border-teal-300'
               }`}
             >
-              <div className="flex items-center justify-between text-[11px] font-medium text-blue-600 dark:text-cyan-400">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-teal-600 dark:text-teal-400">
                 <span>1. Ambulances Alert ER</span>
-                <Truck className="w-4 h-4" />
+                <span className="p-1.5 rounded-lg bg-teal-500/10">
+                  <Truck className="w-3.5 h-3.5" />
+                </span>
               </div>
               <p className="text-slate-500 dark:text-slate-400 leading-relaxed text-[11px]">
-                Paramedics stream live patient vitals and request blood or equipment before arriving.
+                Paramedics stream live arrival ETAs and request blood or equipment before reaching the bay.
               </p>
-              <span className="text-[11px] text-blue-600 dark:text-cyan-400 font-semibold flex items-center gap-1">
+              <span className="text-[11px] text-teal-600 dark:text-teal-400 font-semibold flex items-center gap-1">
                 View Fleet <ArrowRight className="w-3 h-3" />
               </span>
             </div>
@@ -79,13 +86,17 @@ export const SimpleGuideBanner: React.FC<SimpleGuideBannerProps> = ({ onNavigate
             {/* Step 2 */}
             <div
               onClick={() => onNavigateTab('resources')}
-              className={`p-3.5 rounded-xl border space-y-2 cursor-pointer transition-all hover:scale-[1.01] ${
-                isDark ? 'bg-slate-950/50 border-slate-800/80 hover:border-emerald-500/50' : 'bg-slate-50 border-slate-200/80 hover:border-emerald-300'
+              className={`p-4 rounded-xl border space-y-2 cursor-pointer transition-all hover:-translate-y-0.5 ${
+                isDark
+                  ? 'bg-[#080D17]/80 border-slate-800/80 hover:border-emerald-500/50'
+                  : 'bg-slate-50/90 border-slate-200/80 hover:border-emerald-300'
               }`}
             >
-              <div className="flex items-center justify-between text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
                 <span>2. Prep Beds & Blood</span>
-                <BedDouble className="w-4 h-4" />
+                <span className="p-1.5 rounded-lg bg-emerald-500/10">
+                  <BedDouble className="w-3.5 h-3.5" />
+                </span>
               </div>
               <p className="text-slate-500 dark:text-slate-400 leading-relaxed text-[11px]">
                 Hospital reserves an ICU bed, stages blood units, and pre-powers resuscitation machines.
@@ -98,18 +109,22 @@ export const SimpleGuideBanner: React.FC<SimpleGuideBannerProps> = ({ onNavigate
             {/* Step 3 */}
             <div
               onClick={() => onNavigateTab('doctors')}
-              className={`p-3.5 rounded-xl border space-y-2 cursor-pointer transition-all hover:scale-[1.01] ${
-                isDark ? 'bg-slate-950/50 border-slate-800/80 hover:border-purple-500/50' : 'bg-slate-50 border-slate-200/80 hover:border-purple-300'
+              className={`p-4 rounded-xl border space-y-2 cursor-pointer transition-all hover:-translate-y-0.5 ${
+                isDark
+                  ? 'bg-[#080D17]/80 border-slate-800/80 hover:border-sky-500/50'
+                  : 'bg-slate-50/90 border-slate-200/80 hover:border-sky-300'
               }`}
             >
-              <div className="flex items-center justify-between text-[11px] font-medium text-purple-600 dark:text-purple-400">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-sky-600 dark:text-sky-400">
                 <span>3. Assign Specialists</span>
-                <Stethoscope className="w-4 h-4" />
+                <span className="p-1.5 rounded-lg bg-sky-500/10">
+                  <Stethoscope className="w-3.5 h-3.5" />
+                </span>
               </div>
               <p className="text-slate-500 dark:text-slate-400 leading-relaxed text-[11px]">
                 Surgeons and cardiologists are automatically matched to patients so care starts immediately.
               </p>
-              <span className="text-[11px] text-purple-600 dark:text-purple-400 font-semibold flex items-center gap-1">
+              <span className="text-[11px] text-sky-600 dark:text-sky-400 font-semibold flex items-center gap-1">
                 View Doctors <ArrowRight className="w-3 h-3" />
               </span>
             </div>
