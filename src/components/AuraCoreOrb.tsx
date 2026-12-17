@@ -15,8 +15,8 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
   disabled = false,
   size = 'lg',
 }) => {
-  const dims = size === 'lg' ? 'w-48 h-48 sm:w-52 sm:h-52' : 'w-40 h-40';
-  const coreDims = size === 'lg' ? 'w-28 h-28 sm:w-32 sm:h-32' : 'w-24 h-24';
+  const dims = size === 'lg' ? 'w-60 h-60 sm:w-64 sm:h-64' : 'w-44 h-44';
+  const coreDims = size === 'lg' ? 'w-36 h-36 sm:w-40 sm:h-40' : 'w-28 h-28';
 
   const stateLabel =
     state === 'listening'
@@ -123,7 +123,7 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
           />
 
           {/* Holographic Face SVG */}
-          <svg viewBox="0 0 120 120" className="w-20 h-20 sm:w-24 sm:h-24 relative z-10">
+          <svg viewBox="0 0 120 120" className="w-28 h-28 sm:w-32 sm:h-32 relative z-10">
             {/* Temple / Cheek HUD Framing Brackets */}
             <path
               d="M 22 44 L 16 52 L 16 68 L 22 76"

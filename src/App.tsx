@@ -136,9 +136,10 @@ export default function App() {
         toggleTheme={() => setIsDark(!isDark)}
       />
 
-      {/* Main Operational Stage */}
+      {/* Main Operational Stage with Smooth View Transition */}
       <main className="flex-1 pb-16">
-        {activeTab === 'command_center' && (
+        <div key={activeTab} className="aura-view-enter">
+          {activeTab === 'command_center' && (
           <CommandCenterView 
             isDark={isDark} 
             onNavigateToAmbulances={() => setActiveTab('ambulances')}
@@ -167,9 +168,10 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'specs' && (
-          <SystemArchitectureView isDark={isDark} />
-        )}
+          {activeTab === 'specs' && (
+            <SystemArchitectureView isDark={isDark} />
+          )}
+        </div>
       </main>
 
       {/* Production Clinical Footer */}
