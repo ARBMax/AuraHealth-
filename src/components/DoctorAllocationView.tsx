@@ -175,13 +175,13 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
   });
 
   const cardBg = isDark
-    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
-    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+    ? 'hud-card'
+    : 'hud-card-light';
   const subCardBg = isDark
-    ? 'bg-[#080D17]/80 border-slate-800/75'
-    : 'bg-slate-50/90 border-slate-200/80';
-  const headingColor = isDark ? 'text-white' : 'text-slate-900';
-  const mutedTextColor = isDark ? 'text-slate-400' : 'text-slate-600';
+    ? 'bg-[#0E0E10]/70 border-[#F5A623]/12'
+    : 'bg-stone-100/80 border-amber-900/15';
+  const headingColor = isDark ? 'text-[#F4F1EA]' : 'text-[#141418]';
+  const mutedTextColor = isDark ? 'text-[#D4A373]/75' : 'text-stone-500';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
