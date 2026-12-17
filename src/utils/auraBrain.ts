@@ -246,10 +246,13 @@ export const handleUserMessageForAura = async (rawInput: string, actions: AuraAp
     localReply = `${ctx.availableDocs.length} of ${initialDoctors.length} specialists are currently available, including ${ctx.availableDocs.slice(0, 3).map((d) => d.name).join(', ')}. All active cases are matched.`;
   } else if (lower.includes('what') && (lower.includes('doing') || lower.includes('did') || lower.includes('action'))) {
     localReply = `Most recently: ${ctx.logs[0]?.message || 'I am balancing beds, monitoring E M S telemetry, and keeping specialists matched.'}`;
+  } else if (lower.includes('time') || lower.includes('date') || lower.includes('today')) {
+    const now = new Date();
+    localReply = `It is currently ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on ${now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}.`;
   } else if (lower.includes('hello') || lower.includes('hi ') || lower === 'hi' || lower.includes('hey')) {
     localReply = `Hello. AURA is online and running autonomously. ${ctx.openBeds} beds are open, ${ctx.availableDocs.length} doctors are ready, and ${ctx.inbound.length} ambulances are inbound. How can I help?`;
   } else {
-    localReply = `Hospital status is nominal. ${ctx.openBeds} of ${ctx.nextBeds.length} beds are open, ${ctx.availableDocs.length} specialists are ready, ${ctx.oMinus} units of O negative blood are staged, and ${ctx.inbound.length} ambulances are inbound.`;
+    localReply = `I am connected to live hospital telemetry: ${ctx.openBeds} of ${ctx.nextBeds.length} beds are open, ${ctx.availableDocs.length} specialists are ready, and ${ctx.inbound.length} ambulances are inbound. For open-ended general questions, add GEMINI_API_KEY in Vercel Environment Variables.`;
   }
 
   appendAuraChat('aura', localReply);

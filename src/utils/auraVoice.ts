@@ -197,8 +197,12 @@ const startRecognitionSession = () => {
         micError = 'Microphone permission denied. Please allow mic access in your browser.';
         liveConversationMode = false;
         isListening = false;
+      } else if (event.error === 'audio-capture') {
+        micError = 'No microphone detected. Check your audio input device.';
+        liveConversationMode = false;
+        isListening = false;
       } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        micError = `Mic error: ${event.error}`;
+        micError = `Mic reconnecting (${event.error})...`;
       }
       interimTranscript = '';
       notifyVoiceState();
@@ -214,7 +218,21 @@ const startRecognitionSession = () => {
     };
 
     recognitionInstance = rec;
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      // Handle InvalidStateError if previous recognition is still winding down
+      window.setTimeout(() => {
+        if (liveConversationMode && !isCurrentlySpeaking && !isListening) {
+          try {
+            rec.start();
+          } catch {
+            isListening = false;
+            notifyVoiceState();
+          }
+        }
+      }, 300);
+    }
   } catch {
     isListening = false;
     notifyVoiceState();
@@ -305,6 +323,22 @@ export const speakAsAura = (text: string, options?: { interrupt?: boolean }) => 
     utterance.pitch = 1.0;
     utterance.volume = 0.95;
 
+    let settled = false;
+    const finishSpeech = () => {
+      if (settled) return;
+      settled = true;
+      isCurrentlySpeaking = false;
+      currentUtteranceText = '';
+      notifyVoiceState();
+      if (liveConversationMode) {
+        scheduleRecognitionResume();
+      }
+    };
+
+    // Safety watchdog in case browser speechSynthesis stalls without firing onend
+    const watchdogMs = Math.max(4000, Math.min(20000, text.length * 85));
+    const watchdog = window.setTimeout(finishSpeech, watchdogMs);
+
     utterance.onstart = () => {
       hasUnlockedAudio = true;
       pendingBriefing = null;
@@ -314,24 +348,16 @@ export const speakAsAura = (text: string, options?: { interrupt?: boolean }) => 
     };
 
     utterance.onend = () => {
-      isCurrentlySpeaking = false;
-      currentUtteranceText = '';
-      notifyVoiceState();
-      if (liveConversationMode) {
-        scheduleRecognitionResume();
-      }
+      window.clearTimeout(watchdog);
+      finishSpeech();
     };
 
     utterance.onerror = () => {
+      window.clearTimeout(watchdog);
       if (!hasUnlockedAudio) {
         pendingBriefing = text;
       }
-      isCurrentlySpeaking = false;
-      currentUtteranceText = '';
-      notifyVoiceState();
-      if (liveConversationMode) {
-        scheduleRecognitionResume();
-      }
+      finishSpeech();
     };
 
     window.speechSynthesis.speak(utterance);
