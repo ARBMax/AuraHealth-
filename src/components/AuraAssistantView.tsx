@@ -12,7 +12,8 @@ import {
   handleUserMessageForAura,
   loadAuraChat,
 } from '../utils/auraBrain';
-import { Cpu, Volume2, VolumeX, Send, Square, Sparkles, Radio, Mic, MicOff } from 'lucide-react';
+import { Cpu, Volume2, VolumeX, Send, Square, Sparkles, Mic } from 'lucide-react';
+import { AuraCoreOrb, AuraOrbState } from './AuraCoreOrb';
 
 interface AuraAssistantViewProps {
   isDark?: boolean;
@@ -73,12 +74,20 @@ export const AuraAssistantView: React.FC<AuraAssistantViewProps> = ({
   };
 
   const cardBg = isDark
-    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
-    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
+    ? 'hud-card'
+    : 'hud-card-light';
   const subCardBg = isDark
-    ? 'bg-[#080D17]/80 border-slate-800/75'
-    : 'bg-slate-50/90 border-slate-200/80';
-  const headingColor = isDark ? 'text-white' : 'text-slate-900';
+    ? 'bg-[#0E0E10]/70 border-[#F5A623]/12'
+    : 'bg-stone-100/80 border-amber-900/15';
+  const headingColor = isDark ? 'text-[#F4F1EA]' : 'text-[#141418]';
+
+  const orbState: AuraOrbState = speechState.liveMode && speechState.listening
+    ? 'listening'
+    : isSending
+      ? 'analyzing'
+      : speechState.speaking
+        ? 'responding'
+        : 'idle';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
@@ -123,66 +132,17 @@ export const AuraAssistantView: React.FC<AuraAssistantViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left (5 Cols): Interactive Tap-to-Talk Voice Orb + Actions */}
         <div className="lg:col-span-5 space-y-6">
-          <div className={`p-7 rounded-2xl border text-center space-y-5 ${cardBg}`}>
-            {/* Interactive Voice Orb Button */}
-            <button
-              type="button"
-              onClick={toggleLiveVoiceConversation}
-              disabled={!speechState.micSupported}
-              className="relative w-36 h-36 mx-auto flex items-center justify-center cursor-pointer group disabled:cursor-not-allowed"
-              title={speechState.liveMode ? 'Stop live conversation' : 'Start talking to AURA in real time'}
-            >
-              <span
-                className={`absolute inset-0 rounded-full border-2 ${
-                  speechState.liveMode
-                    ? 'border-rose-500/50 animate-ping'
-                    : speechState.speaking
-                      ? 'border-teal-400/50 animate-ping'
-                      : 'border-teal-500/25 group-hover:border-teal-400/60'
-                }`}
+          <div className={`p-7 rounded-2xl text-center space-y-5 ${cardBg}`}>
+            <div className="flex justify-center">
+              <AuraCoreOrb
+                state={orbState}
+                onClick={toggleLiveVoiceConversation}
+                disabled={!speechState.micSupported}
+                size="md"
               />
-              <span
-                className={`absolute inset-2.5 rounded-full border ${
-                  speechState.liveMode
-                    ? 'border-rose-400/60 animate-pulse'
-                    : 'border-emerald-400/35'
-                }`}
-              />
-              <div
-                className={`w-24 h-24 rounded-full flex flex-col items-center justify-center shadow-xl transition-all ${
-                  speechState.liveMode
-                    ? 'bg-gradient-to-br from-rose-500 to-rose-600 text-white scale-105 shadow-rose-500/35'
-                    : speechState.speaking
-                      ? 'bg-gradient-to-br from-teal-400 to-emerald-500 text-slate-950 scale-105 shadow-teal-500/40'
-                      : 'bg-gradient-to-br from-teal-600/25 to-emerald-600/20 text-teal-400 border border-teal-500/40 group-hover:scale-105'
-                }`}
-              >
-                {speechState.liveMode ? (
-                  <Mic className="w-9 h-9 animate-pulse" />
-                ) : speechState.speaking ? (
-                  <Cpu className="w-9 h-9 animate-spin" style={{ animationDuration: '6s' }} />
-                ) : (
-                  <MicOff className="w-8 h-8" />
-                )}
-              </div>
-            </button>
+            </div>
 
             <div className="space-y-1.5">
-              <div className={`inline-flex items-center gap-2 text-xs font-mono font-semibold ${
-                speechState.liveMode ? 'text-rose-500' : 'text-teal-600 dark:text-teal-400'
-              }`}>
-                <Radio className="w-3.5 h-3.5 animate-pulse" />
-                <span>
-                  {speechState.liveMode
-                    ? speechState.listening
-                      ? 'LISTENING TO YOU IN REAL TIME'
-                      : 'PROCESSING & REPLYING'
-                    : speechState.speaking
-                      ? 'SPEAKING ACROSS ALL TABS'
-                      : 'TAP ORB TO TALK TO AURA'}
-                </span>
-              </div>
-
               {speechState.interimText ? (
                 <p className="text-xs font-mono text-rose-400 italic px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/20">
                   &ldquo;{speechState.interimText}&rdquo;

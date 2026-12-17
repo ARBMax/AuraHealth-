@@ -8,9 +8,24 @@ import {
   loadJarvisLogs,
   JarvisLogEntry,
 } from '../utils/jarvisEngine';
-import { speakAsAura } from '../utils/auraVoice';
+import { getAuraSpeechState, toggleLiveVoiceConversation } from '../utils/auraVoice';
+import { handleUserMessageForAura, loadAuraChat, AuraChatMessage } from '../utils/auraBrain';
+import { AuraCoreOrb, AuraOrbState } from './AuraCoreOrb';
 import { ActiveTab, AmbulanceDispatch } from '../types/aura';
-import { BedDouble, Droplet, Bell, MapPin, Truck, Stethoscope, Clock, CheckCircle2, ChevronDown, ChevronUp, ArrowRight, Cpu, Volume2 } from 'lucide-react';
+import {
+  BedDouble,
+  Droplet,
+  Bell,
+  Truck,
+  Stethoscope,
+  Clock,
+  CheckCircle2,
+  Send,
+  Mic,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 
 interface CommandCenterViewProps {
   isDark?: boolean;
@@ -22,21 +37,23 @@ interface CommandCenterViewProps {
 type WardKey = 'icu' | 'isolation' | 'trauma' | 'stepdown';
 
 export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
-  isDark = false,
+  isDark = true,
   onNavigateToAmbulances,
   onNavigateToDoctors,
-  onNavigateToTab
+  onNavigateToTab,
 }) => {
   const [fleet, setFleet] = useState<AmbulanceDispatch[]>([]);
   const [jarvisLogs, setJarvisLogs] = useState<JarvisLogEntry[]>(() => loadJarvisLogs());
+  const [speechState, setSpeechState] = useState(() => getAuraSpeechState());
+  const [chatHistory, setChatHistory] = useState<AuraChatMessage[]>(() => loadAuraChat());
   const [selectedWard, setSelectedWard] = useState<WardKey | null>(null);
-  const [rightPanelTab, setRightPanelTab] = useState<'jarvis' | 'doctors'>('jarvis');
+  const [commandInput, setCommandInput] = useState('');
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
 
-  // Compute autonomous beds & blood state via JARVIS on mount
   const [{ nextBeds: autoBeds, nextBlood: autoBlood }] = useState(() =>
     autoOptimizeResourcesWithJarvis(initialBeds, initialBloodInventory, [], loadAmbulanceDispatches())
   );
@@ -45,9 +62,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     const processFleet = (incoming: AmbulanceDispatch[]) => {
       const { updated, changed } = autoHandleDispatchesWithJarvis(incoming);
       setFleet(updated);
-      if (changed) {
-        saveAmbulanceDispatches(updated);
-      }
+      if (changed) saveAmbulanceDispatches(updated);
       setJarvisLogs(loadJarvisLogs());
     };
 
@@ -55,27 +70,31 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
 
     const syncRemote = async () => {
       const remote = await fetchRemoteAmbulances();
-      if (remote) {
-        processFleet(remote);
-      }
+      if (remote) processFleet(remote);
     };
-    syncRemote();
+    void syncRemote();
 
-    const pollId = window.setInterval(syncRemote, 1500);
+    const pollId = window.setInterval(() => void syncRemote(), 1500);
     const timeInterval = window.setInterval(() => {
       setCurrentTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     }, 30000);
 
     const onSync = () => processFleet(loadAmbulanceDispatches());
     const onLog = () => setJarvisLogs(loadJarvisLogs());
+    const onVoice = () => setSpeechState(getAuraSpeechState());
+    const onChat = () => setChatHistory(loadAuraChat());
 
     window.addEventListener('aura_ambulance_sync', onSync);
     window.addEventListener('aura_jarvis_log', onLog);
+    window.addEventListener('aura_voice_state', onVoice);
+    window.addEventListener('aura_chat_update', onChat);
     return () => {
       window.clearInterval(pollId);
       window.clearInterval(timeInterval);
       window.removeEventListener('aura_ambulance_sync', onSync);
       window.removeEventListener('aura_jarvis_log', onLog);
+      window.removeEventListener('aura_voice_state', onVoice);
+      window.removeEventListener('aura_chat_update', onChat);
     };
   }, []);
 
@@ -84,282 +103,226 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     window.setTimeout(() => setActionToast(null), 3200);
   };
 
-  const handleVoiceBriefing = () => {
-    const emsSummary = closestAmbulance
-      ? `One incoming ambulance, ${closestAmbulance.callSign}, arriving in ${closestAmbulance.etaMins} minutes for ${closestAmbulance.patientSummary.chiefComplaint}. Trauma Bay and ${closestAmbulance.requiredResources.assignedDoctorName || 'specialist lead'} are mobilized.`
-      : 'No inbound ambulances at this moment. E M S radar is standing by.';
-    const briefing = `AURA operational report. ${openBeds} of ${totalBeds} hospital beds are open. ${availableDocs} specialists are ready on shift, and ${totalOminus} units of O negative blood are in reserve. ${emsSummary}`;
-    speakAsAura(briefing, { interrupt: true });
-    showToast('AURA is delivering a live voice briefing.');
+  const handleTabRoute = (tab: ActiveTab) => {
+    if (onNavigateToTab) onNavigateToTab(tab);
+    else if (tab === 'ambulances' && onNavigateToAmbulances) onNavigateToAmbulances();
+    else if (tab === 'doctors' && onNavigateToDoctors) onNavigateToDoctors();
   };
+
+  const handleCommandSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = commandInput.trim();
+    if (!q || isAnalyzing) return;
+    setCommandInput('');
+    setIsAnalyzing(true);
+    try {
+      await handleUserMessageForAura(q, {
+        setActiveTab: handleTabRoute,
+        setIsDark: () => {},
+      });
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const orbState: AuraOrbState = speechState.liveMode && speechState.listening
+    ? 'listening'
+    : isAnalyzing
+      ? 'analyzing'
+      : speechState.speaking
+        ? 'responding'
+        : 'idle';
 
   const totalBeds = autoBeds.length;
   const occupiedBeds = autoBeds.filter(b => b.status === 'Occupied').length;
   const openBeds = totalBeds - occupiedBeds;
   const occupancyRate = Math.round((occupiedBeds / totalBeds) * 100);
-
   const totalOminus = autoBlood.find(b => b.bloodType === 'O-')?.prbcUnits || 0;
   const inboundUnits = fleet.filter(u => u.status === 'Inbound to Hospital');
   const availableDocs = initialDoctors.filter(d => d.status === 'Available').length;
   const closestAmbulance = inboundUnits[0] || fleet[0];
+  const latestAuraMsg = [...chatHistory].reverse().find(m => m.sender === 'aura');
 
-  const handleTabRoute = (tab: ActiveTab) => {
-    if (onNavigateToTab) {
-      onNavigateToTab(tab);
-    } else if (tab === 'ambulances' && onNavigateToAmbulances) {
-      onNavigateToAmbulances();
-    } else if (tab === 'doctors' && onNavigateToDoctors) {
-      onNavigateToDoctors();
-    }
-  };
-
-  const wards: { key: WardKey; name: string; open: number; total: number; note: string; beds: typeof autoBeds }[] = [
+  const wards: { key: WardKey; name: string; open: number; total: number; beds: typeof autoBeds }[] = [
     {
       key: 'icu',
       name: 'ICU Floor',
       open: autoBeds.filter(b => b.ward.includes('ICU') && b.status === 'Available').length,
       total: autoBeds.filter(b => b.ward.includes('ICU')).length,
-      note: 'AURA balanced · Ventilators ready',
       beds: autoBeds.filter(b => b.ward.includes('ICU')),
     },
     {
       key: 'isolation',
-      name: 'Isolation Suites',
+      name: 'Isolation',
       open: autoBeds.filter(b => b.ward.includes('Isolation') && b.status === 'Available').length,
       total: autoBeds.filter(b => b.ward.includes('Isolation')).length,
-      note: 'HEPA negative-pressure locked',
       beds: autoBeds.filter(b => b.ward.includes('Isolation')),
     },
     {
       key: 'trauma',
-      name: 'Trauma & ED Bays',
+      name: 'Trauma Bays',
       open: autoBeds.filter(b => (b.ward.includes('Trauma') || b.ward.includes('Emergency')) && b.status === 'Available').length,
       total: autoBeds.filter(b => b.ward.includes('Trauma') || b.ward.includes('Emergency')).length,
-      note: closestAmbulance ? `Auto-mobilized for ${closestAmbulance.callSign}` : 'Auto-standby for EMS intake',
       beds: autoBeds.filter(b => b.ward.includes('Trauma') || b.ward.includes('Emergency')),
     },
     {
       key: 'stepdown',
-      name: 'Step-Down & Telemetry',
+      name: 'Step-Down',
       open: autoBeds.filter(b => !b.ward.includes('ICU') && !b.ward.includes('Isolation') && !b.ward.includes('Trauma') && !b.ward.includes('Emergency') && b.status === 'Available').length,
       total: autoBeds.filter(b => !b.ward.includes('ICU') && !b.ward.includes('Isolation') && !b.ward.includes('Trauma') && !b.ward.includes('Emergency')).length,
-      note: 'Continuous telemetry active',
       beds: autoBeds.filter(b => !b.ward.includes('ICU') && !b.ward.includes('Isolation') && !b.ward.includes('Trauma') && !b.ward.includes('Emergency')),
     },
   ];
 
-  const cardBg = isDark
-    ? 'bg-[#0C1322]/85 backdrop-blur-md border-slate-800/80 shadow-lg shadow-black/20'
-    : 'bg-white border-slate-200/90 shadow-sm shadow-slate-200/40';
-  const subCardBg = isDark
-    ? 'bg-[#080D17]/80 border-slate-800/75'
-    : 'bg-slate-50/90 border-slate-200/80';
-  const headingColor = isDark ? 'text-white' : 'text-slate-900';
+  const cardClass = isDark ? 'hud-card' : 'hud-card-light';
+  const headingColor = isDark ? 'text-[#F4F1EA]' : 'text-[#141418]';
+  const mutedColor = isDark ? 'text-[#D4A373]/75' : 'text-stone-500';
+  const subSurface = isDark ? 'bg-[#0E0E10]/70 border-[#F5A623]/12' : 'bg-stone-100/80 border-amber-900/15';
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
-      {/* Executive Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <p className="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400 font-semibold mb-1">
-            AURA Autonomous Hospital Core
-          </p>
-          <h1 className={`text-2xl sm:text-3xl font-bold tracking-tight ${headingColor}`}>
-            Central Operations
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={handleVoiceBriefing}
-            className="inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-1.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 text-teal-600 dark:text-teal-300 border border-teal-500/30 cursor-pointer transition-colors"
-          >
-            <Volume2 className="w-3.5 h-3.5 text-teal-500" />
-            <span>AURA Voice Briefing</span>
-          </button>
-          <span className="inline-flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
-            <Cpu className="w-3.5 h-3.5 animate-pulse" />
-            Autopilot Active
-          </span>
-          <span className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border text-xs font-mono ${
-            isDark ? 'bg-[#0C1322]/85 border-slate-800/80 text-slate-300' : 'bg-white border-slate-200 text-slate-700 shadow-xs'
-          }`}>
-            <Clock className="w-3.5 h-3.5 text-teal-500" />
-            <span className="tabular-nums font-semibold">{currentTime}</span>
-          </span>
-        </div>
-      </div>
-
-      {/* Feedback Toast */}
-      {actionToast && (
-        <div className={`p-4 rounded-2xl border text-sm flex items-center gap-2.5 ${
-          isDark ? 'bg-teal-950/50 border-teal-500/40 text-teal-200' : 'bg-teal-50 border-teal-200 text-teal-900'
-        }`}>
-          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span>{actionToast}</span>
-        </div>
-      )}
-
-      {/* Row 1: 4 Spacious KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* Top HUD Status Bar & Compact KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
           onClick={() => handleTabRoute('resources')}
-          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-teal-500/50 hover:-translate-y-0.5 ${cardBg}`}
+          className={`p-4 rounded-2xl text-left transition-all cursor-pointer hover:border-[#F5A623]/40 ${cardClass}`}
         >
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Open Beds</span>
-            <span className="p-2.5 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400">
-              <BedDouble className="w-5 h-5" />
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider mb-2">
+            <span className={mutedColor}>Open Beds</span>
+            <BedDouble className="w-4 h-4 text-[#F5A623]" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className={`text-2xl font-bold font-mono tabular-nums ${headingColor}`}>
+              {openBeds}<span className="text-xs font-normal opacity-50">/{totalBeds}</span>
             </span>
-          </div>
-          <div className={`text-3xl font-bold font-mono tabular-nums ${headingColor}`}>
-            {openBeds} <span className="text-sm font-normal text-slate-400">/ {totalBeds}</span>
-          </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-            {occupancyRate}% occupied · Auto-balanced
+            <span className="text-[11px] font-mono text-[#F5A623] bg-[#F5A623]/10 px-2 py-0.5 rounded-full">
+              {occupancyRate}% occ
+            </span>
           </div>
         </button>
 
         <button
           type="button"
           onClick={onNavigateToAmbulances}
-          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-rose-500/50 hover:-translate-y-0.5 ${cardBg}`}
+          className={`p-4 rounded-2xl text-left transition-all cursor-pointer hover:border-rose-400/50 ${cardClass}`}
         >
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Inbound Ambulances</span>
-            <span className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400">
-              <Truck className="w-5 h-5" />
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider mb-2">
+            <span className={mutedColor}>Inbound EMS</span>
+            <Truck className="w-4 h-4 text-rose-400" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-rose-400">
+              {inboundUnits.length}
             </span>
-          </div>
-          <div className="text-3xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400">
-            {inboundUnits.length}
-          </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2 truncate">
-            {closestAmbulance ? `Auto-staged: ${closestAmbulance.callSign} (${closestAmbulance.etaMins}m)` : 'Radar monitoring EMS corridor'}
+            <span className="text-[11px] font-mono text-[#D4A373] truncate">
+              {closestAmbulance ? `${closestAmbulance.callSign} · ${closestAmbulance.etaMins}m` : 'Radar Clear'}
+            </span>
           </div>
         </button>
 
         <button
           type="button"
           onClick={onNavigateToDoctors}
-          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-sky-500/50 hover:-translate-y-0.5 ${cardBg}`}
+          className={`p-4 rounded-2xl text-left transition-all cursor-pointer hover:border-[#F5A623]/40 ${cardClass}`}
         >
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">Doctors on Shift</span>
-            <span className="p-2.5 rounded-xl bg-sky-500/10 text-sky-600 dark:text-sky-400">
-              <Stethoscope className="w-5 h-5" />
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider mb-2">
+            <span className={mutedColor}>Specialists</span>
+            <Stethoscope className="w-4 h-4 text-[#D4A373]" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className={`text-2xl font-bold font-mono tabular-nums ${headingColor}`}>
+              {availableDocs}<span className="text-xs font-normal opacity-50">/{initialDoctors.length}</span>
             </span>
-          </div>
-          <div className="text-3xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-            {availableDocs} <span className="text-sm font-normal text-slate-400">/ {initialDoctors.length}</span>
-          </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-            Auto-matched to active cases
+            <span className="text-[11px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
+              +100% cov
+            </span>
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => handleTabRoute('resources')}
-          className={`p-6 rounded-2xl border text-left transition-all cursor-pointer hover:border-amber-500/50 hover:-translate-y-0.5 ${cardBg}`}
+          className={`p-4 rounded-2xl text-left transition-all cursor-pointer hover:border-[#F5A623]/40 ${cardClass}`}
         >
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">O- Blood Supply</span>
-            <span className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
-              <Droplet className="w-5 h-5" />
+          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider mb-2">
+            <span className={mutedColor}>O- Reserve</span>
+            <Droplet className="w-4 h-4 text-[#F5A623]" />
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-[#F5A623]">
+              {totalOminus} <span className="text-xs font-normal opacity-60">units</span>
             </span>
-          </div>
-          <div className="text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
-            {totalOminus} <span className="text-sm font-normal text-slate-400">Units</span>
-          </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-            Reserves monitored automatically
+            <span className="text-[11px] font-mono text-[#D4A373] flex items-center gap-1">
+              <Clock className="w-3 h-3" />
+              {currentTime}
+            </span>
           </div>
         </button>
       </div>
 
-      {/* Row 2: Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column (7 Cols): Autonomous EMS Mobilization + Ward Capacity */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Autonomous Inbound EMS Card */}
-          {closestAmbulance ? (
-            <div className={`p-6 rounded-2xl border space-y-4 ${
-              isDark
-                ? 'bg-gradient-to-br from-rose-950/35 via-[#0C1322]/90 to-[#0C1322] border-rose-500/35'
-                : 'bg-gradient-to-br from-rose-50/90 to-white border-rose-200'
-            }`}>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-rose-600 text-white">
-                    <Truck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 text-xs font-mono font-semibold text-teal-600 dark:text-teal-400 uppercase">
-                      <span className="h-2 w-2 rounded-full bg-teal-500 animate-ping" />
-                      AURA Auto-Mobilized Bay
-                    </div>
-                    <h2 className={`text-lg font-bold ${headingColor}`}>
-                      {closestAmbulance.callSign} · Arriving in {closestAmbulance.etaMins} mins
-                    </h2>
-                  </div>
-                </div>
+      {actionToast && (
+        <div className={`p-3.5 rounded-xl border text-xs font-mono flex items-center gap-2 ${
+          isDark ? 'bg-[#F5A623]/10 border-[#F5A623]/35 text-[#F4F1EA]' : 'bg-amber-50 border-amber-300 text-stone-900'
+        }`}>
+          <CheckCircle2 className="w-4 h-4 text-[#F5A623] shrink-0" />
+          <span>{actionToast}</span>
+        </div>
+      )}
 
-                {onNavigateToAmbulances && (
-                  <button
-                    onClick={onNavigateToAmbulances}
-                    className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                  >
-                    Inspect Telemetry
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                <div className={`p-3.5 rounded-xl border ${subCardBg}`}>
-                  <div className="text-xs text-slate-400 mb-0.5">Patient Scenario</div>
-                  <div className={`font-semibold ${headingColor}`}>
-                    {closestAmbulance.patientSummary.gender}, {closestAmbulance.patientSummary.age}y · {closestAmbulance.patientSummary.chiefComplaint}
-                  </div>
-                </div>
-                <div className={`p-3.5 rounded-xl border ${subCardBg}`}>
-                  <div className="text-xs text-slate-400 mb-0.5">Auto-Assigned Bay & Lead</div>
-                  <div className="font-semibold text-teal-600 dark:text-teal-400">
-                    {closestAmbulance.requiredResources.destinationBay} · {closestAmbulance.requiredResources.assignedDoctorName || 'Dr. Elena Rostova'}
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className={`p-6 rounded-2xl border flex items-center justify-between gap-4 ${cardBg}`}>
-              <div className="flex items-center gap-3.5">
-                <div className="p-3 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 shrink-0">
-                  <Cpu className="w-5 h-5 animate-pulse" />
-                </div>
-                <div>
-                  <h2 className={`text-sm font-bold ${headingColor}`}>AURA EMS Radar Standing By</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Continuously listening to the EMS corridor. Incoming ambulances will automatically mobilize bays, equipment, and specialists.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Clean Interactive Ward Capacity List */}
-          <div className={`p-6 rounded-2xl border space-y-4 ${cardBg}`}>
+      {/* Symmetrical 3-Column HUD: Left Analytics | Centerpiece AURA Core | Right Operations */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* LEFT FLANK (3 Cols): Acuity Sparkline + Ward Matrix */}
+        <div className="lg:col-span-3 space-y-5 order-2 lg:order-1">
+          {/* Minimalist Vector Sparkline Card */}
+          <div className={`p-5 rounded-2xl space-y-3 ${cardClass}`}>
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                <h2 className={`text-base font-bold ${headingColor}`}>Autonomous Ward Capacity</h2>
-              </div>
+              <span className={`text-[11px] font-mono uppercase tracking-wider ${mutedColor}`}>
+                Throughput Index
+              </span>
+              <span className="text-[11px] font-mono font-semibold text-[#F5A623] flex items-center gap-0.5">
+                +12.4% <ArrowUpRight className="w-3 h-3" />
+              </span>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <span className={`text-2xl font-bold font-mono tabular-nums ${headingColor}`}>94.8%</span>
+              <span className={`text-[11px] ${mutedColor}`}>nominal</span>
+            </div>
+            {/* Warm Amber Gradient SVG Sparkline */}
+            <svg viewBox="0 0 220 56" className="w-full h-14 overflow-visible">
+              <defs>
+                <linearGradient id="auraAmberGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#F5A623" stopOpacity="0.38" />
+                  <stop offset="100%" stopColor="#F5A623" stopOpacity="0.0" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M 0 42 L 28 36 L 56 39 L 84 26 L 112 30 L 140 18 L 168 22 L 196 10 L 220 12 L 220 56 L 0 56 Z"
+                fill="url(#auraAmberGrad)"
+              />
+              <path
+                d="M 0 42 L 28 36 L 56 39 L 84 26 L 112 30 L 140 18 L 168 22 L 196 10 L 220 12"
+                fill="none"
+                stroke="#F5A623"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="220" cy="12" r="3" fill="#F4F1EA" stroke="#F5A623" strokeWidth="1.5" />
+            </svg>
+          </div>
+
+          {/* Ward Capacity Compact Progress Bars */}
+          <div className={`p-5 rounded-2xl space-y-3 ${cardClass}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-mono uppercase tracking-wider ${mutedColor}`}>
+                Ward Capacity
+              </span>
               <button
                 onClick={() => handleTabRoute('resources')}
-                className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-[11px] font-mono text-[#F5A623] hover:underline cursor-pointer"
               >
-                <span>View Matrix</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                Matrix &rarr;
               </button>
             </div>
 
@@ -367,54 +330,33 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               {wards.map((ward) => {
                 const isSelected = selectedWard === ward.key;
                 const fillPct = ward.total > 0 ? Math.round(((ward.total - ward.open) / ward.total) * 100) : 0;
-
                 return (
-                  <div key={ward.key} className={`rounded-xl border transition-colors ${subCardBg}`}>
+                  <div key={ward.key} className={`rounded-xl border ${subSurface}`}>
                     <button
                       type="button"
                       onClick={() => setSelectedWard(isSelected ? null : ward.key)}
-                      className="w-full p-4 flex items-center justify-between gap-4 text-left cursor-pointer"
+                      className="w-full p-2.5 text-left cursor-pointer"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span className={`text-sm font-semibold ${headingColor}`}>{ward.name}</span>
-                          <span className="text-xs font-mono font-bold text-teal-600 dark:text-teal-400">
-                            {ward.open} / {ward.total} Open
-                          </span>
-                        </div>
-                        <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                          <div
-                            className="bg-gradient-to-r from-teal-500 to-emerald-400 h-full rounded-full"
-                            style={{ width: `${fillPct}%` }}
-                          />
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">{ward.note}</div>
+                      <div className="flex items-center justify-between text-xs mb-1.5">
+                        <span className={`font-medium ${headingColor}`}>{ward.name}</span>
+                        <span className="font-mono text-[11px] text-[#D4A373] flex items-center gap-1">
+                          {ward.open}/{ward.total}
+                          {isSelected ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        </span>
                       </div>
-                      <span className="text-slate-400 shrink-0">
-                        {isSelected ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                      </span>
+                      <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
+                        <div
+                          className="bg-gradient-to-r from-[#F5A623] to-[#D4A373] h-full rounded-full"
+                          style={{ width: `${fillPct}%` }}
+                        />
+                      </div>
                     </button>
-
                     {isSelected && (
-                      <div className="px-4 pb-4 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2 border-t border-slate-200 dark:border-slate-800/70">
-                        {ward.beds.map((b) => (
-                          <div
-                            key={b.id}
-                            className={`p-2.5 rounded-lg border flex items-center justify-between text-xs ${
-                              isDark ? 'bg-[#0C1322] border-slate-800' : 'bg-white border-slate-200'
-                            }`}
-                          >
-                            <div>
-                              <span className={`font-mono font-bold ${headingColor}`}>{b.id}</span>
-                              <div className="text-[11px] text-slate-500 truncate max-w-[150px]">
-                                {b.patientName || 'Ready for intake'}
-                              </div>
-                            </div>
-                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              b.status === 'Available'
-                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
-                            }`}>
+                      <div className="px-2.5 pb-2.5 pt-1 space-y-1 border-t border-[#F5A623]/10">
+                        {ward.beds.slice(0, 3).map((b) => (
+                          <div key={b.id} className="flex items-center justify-between text-[10px] font-mono">
+                            <span className={headingColor}>{b.id}</span>
+                            <span className={b.status === 'Available' ? 'text-[#F5A623]' : 'opacity-50'}>
                               {b.status}
                             </span>
                           </div>
@@ -428,108 +370,155 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           </div>
         </div>
 
-        {/* Right Column (5 Cols): JARVIS Autonomous Decisions Log & Specialists */}
-        <div className="lg:col-span-5">
-          <div className={`p-6 rounded-2xl border space-y-5 ${cardBg}`}>
-            <div className="flex items-center justify-between gap-2">
-              <div className={`flex items-center gap-1 p-1 rounded-xl border text-xs font-medium ${
-                isDark ? 'bg-[#080D17] border-slate-800' : 'bg-slate-100 border-slate-200'
-              }`}>
-                <button
-                  onClick={() => setRightPanelTab('jarvis')}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-all ${
-                    rightPanelTab === 'jarvis'
-                      ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  AURA Actions
-                </button>
-                <button
-                  onClick={() => setRightPanelTab('doctors')}
-                  className={`px-3 py-1.5 rounded-lg cursor-pointer transition-all ${
-                    rightPanelTab === 'doctors'
-                      ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  Doctors ({availableDocs} Ready)
-                </button>
-              </div>
+        {/* CENTERPIECE (6 Cols): AURA Living Core + Sleek Command/Chat Bar */}
+        <div className={`lg:col-span-6 p-6 sm:p-7 rounded-2xl flex flex-col items-center justify-between gap-6 order-1 lg:order-2 relative overflow-hidden ${cardClass}`}>
+          <div className="w-full flex items-center justify-between text-[11px] font-mono">
+            <span className="text-[#F5A623] tracking-widest uppercase font-semibold">
+              AURA · Autonomous Core
+            </span>
+            <span className={mutedColor}>
+              {closestAmbulance ? `EMS: ${closestAmbulance.callSign} (${closestAmbulance.etaMins}m)` : 'EMS: Standby'}
+            </span>
+          </div>
 
-              {rightPanelTab === 'doctors' && onNavigateToDoctors && (
+          {/* Centerpiece Orbital Core */}
+          <div className="py-2 flex flex-col items-center">
+            <AuraCoreOrb
+              state={orbState}
+              onClick={toggleLiveVoiceConversation}
+              disabled={!speechState.micSupported}
+              size="lg"
+            />
+          </div>
+
+          {/* Live AURA Readout / Latest Response */}
+          <div className={`w-full p-3.5 rounded-xl border text-xs leading-relaxed ${subSurface}`}>
+            <div className="flex items-center justify-between text-[10px] font-mono text-[#F5A623] mb-1">
+              <span>{speechState.interimText ? 'OPERATOR VOICE' : 'AURA TELEMETRY'}</span>
+              <span>{latestAuraMsg?.time || currentTime}</span>
+            </div>
+            <p className={`${headingColor} line-clamp-2`}>
+              {speechState.interimText
+                ? `"${speechState.interimText}"`
+                : latestAuraMsg?.text || 'AURA core online. Ask me anything or tap the orb to speak.'}
+            </p>
+          </div>
+
+          {/* Sleek Command / Chat Bar */}
+          <div className="w-full space-y-2.5">
+            <form onSubmit={handleCommandSubmit} className="flex items-center gap-2">
+              {speechState.micSupported && (
+                <button
+                  type="button"
+                  onClick={toggleLiveVoiceConversation}
+                  title={speechState.liveMode ? 'Stop voice' : 'Speak to AURA'}
+                  className={`p-2.5 rounded-xl border cursor-pointer transition-all shrink-0 ${
+                    speechState.liveMode
+                      ? 'bg-[#F5A623] border-[#F4F1EA]/40 text-[#0E0E10]'
+                      : `${subSurface} text-[#F5A623] hover:border-[#F5A623]/50`
+                  }`}
+                >
+                  <Mic className={`w-4 h-4 ${speechState.listening ? 'animate-pulse' : ''}`} />
+                </button>
+              )}
+              <input
+                type="text"
+                value={commandInput}
+                onChange={(e) => setCommandInput(e.target.value)}
+                placeholder="Ask AURA anything (e.g., 'What is AuraHealth?', 'Open EMS')..."
+                className={`flex-1 px-4 py-2.5 rounded-xl border text-xs sm:text-sm outline-none transition-colors ${
+                  isDark
+                    ? 'bg-[#0E0E10]/85 border-[#F5A623]/20 text-[#F4F1EA] placeholder:text-[#D4A373]/45 focus:border-[#F5A623]/65'
+                    : 'bg-white border-amber-900/20 text-stone-900 placeholder:text-stone-400 focus:border-amber-600'
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={isAnalyzing}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#F5A623] to-[#D4A373] hover:brightness-110 text-[#0E0E10] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Send</span>
+              </button>
+            </form>
+
+            {/* Quick Command Chips */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-mono">
+              {['What is AURA?', 'Inbound EMS?', 'Bed Status', 'Blood & Doctors'].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => void handleUserMessageForAura(chip, { setActiveTab: handleTabRoute, setIsDark: () => {} })}
+                  className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                    isDark
+                      ? 'bg-[#0E0E10]/60 border-[#F5A623]/15 text-[#D4A373] hover:border-[#F5A623]/45 hover:text-[#F4F1EA]'
+                      : 'bg-white/70 border-amber-900/15 text-stone-700 hover:border-amber-600'
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT FLANK (3 Cols): AURA Decisions Feed + On-Shift Specialists */}
+        <div className="lg:col-span-3 space-y-5 order-3">
+          {/* Autonomous Decisions Feed */}
+          <div className={`p-5 rounded-2xl space-y-3 ${cardClass}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-mono uppercase tracking-wider ${mutedColor}`}>
+                AURA Actions
+              </span>
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F5A623] animate-pulse" />
+            </div>
+
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {jarvisLogs.slice(0, 4).map((log) => (
+                <div key={log.id} className={`p-2.5 rounded-xl border text-[11px] ${subSurface}`}>
+                  <div className="flex items-center justify-between font-mono text-[10px] text-[#F5A623] mb-0.5">
+                    <span>{log.category}</span>
+                    <span className="opacity-65">{log.time}</span>
+                  </div>
+                  <p className={`${headingColor} opacity-90 leading-snug line-clamp-2`}>{log.message}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Specialists On Shift */}
+          <div className={`p-5 rounded-2xl space-y-3 ${cardClass}`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-[11px] font-mono uppercase tracking-wider ${mutedColor}`}>
+                On-Shift Leads
+              </span>
+              {onNavigateToDoctors && (
                 <button
                   onClick={onNavigateToDoctors}
-                  className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+                  className="text-[11px] font-mono text-[#F5A623] hover:underline cursor-pointer"
                 >
-                  Full Roster &rarr;
+                  Roster &rarr;
                 </button>
               )}
             </div>
 
-            {rightPanelTab === 'jarvis' ? (
-              <div className="space-y-2.5 text-sm">
-                {jarvisLogs.slice(0, 6).map(log => (
-                  <div key={log.id} className={`p-3.5 rounded-xl border flex items-start gap-3 ${subCardBg}`}>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold mt-0.5 shrink-0 ${
-                      log.category === 'EMS'
-                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                        : log.category === 'BEDS'
-                          ? 'bg-teal-500/15 text-teal-600 dark:text-teal-400'
-                          : log.category === 'BLOOD'
-                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                            : 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
-                    }`}>
-                      {log.category}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className={`text-xs leading-relaxed ${headingColor}`}>{log.message}</div>
-                      <div className="text-[10px] font-mono text-slate-400 mt-1">Executed at {log.time}</div>
-                    </div>
+            <div className="space-y-2">
+              {initialDoctors.slice(0, 3).map((doc) => (
+                <div key={doc.id} className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${subSurface}`}>
+                  <div className="min-w-0">
+                    <div className={`text-xs font-semibold truncate ${headingColor}`}>{doc.name}</div>
+                    <div className={`text-[10px] truncate ${mutedColor}`}>{doc.specialty}</div>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-2.5 text-sm">
-                {initialDoctors.slice(0, 5).map(doc => (
-                  <div
-                    key={doc.id}
-                    className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${subCardBg}`}
+                  <button
+                    onClick={() => showToast(`AURA paged ${doc.name} (${doc.pager}).`)}
+                    title={`Page ${doc.name}`}
+                    className="p-1.5 rounded-lg border border-[#F5A623]/25 text-[#F5A623] hover:bg-[#F5A623]/15 cursor-pointer shrink-0 transition-colors"
                   >
-                    <div className="min-w-0">
-                      <div className={`font-semibold truncate ${headingColor}`}>{doc.name}</div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{doc.specialty}</div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                        doc.status === 'Available'
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                          : doc.status === 'Assigned / In Bay'
-                            ? 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20'
-                            : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20'
-                      }`}>
-                        {doc.status}
-                      </span>
-                      <button
-                        onClick={() => {
-                          const msg = `Dispatching stat callback to ${doc.name} on ${doc.pager}.`;
-                          speakAsAura(msg, { interrupt: true });
-                          showToast(`AURA dispatched stat callback to ${doc.name} (${doc.pager}).`);
-                        }}
-                        title={`Page ${doc.name}`}
-                        className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
-                          isDark
-                            ? 'bg-slate-900 border-slate-700 text-teal-400 hover:bg-teal-500/15'
-                            : 'bg-white border-slate-200 text-teal-700 hover:bg-teal-50'
-                        }`}
-                      >
-                        <Bell className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                    <Bell className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>

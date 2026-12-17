@@ -123,7 +123,7 @@ export default function App() {
 
   return (
     <div className={`min-h-screen flex flex-col transition-colors duration-300 ${
-      isDark ? 'aura-canvas-dark text-slate-100' : 'aura-canvas-light text-slate-900'
+      isDark ? 'aura-hud-dark text-[#F4F1EA]' : 'aura-hud-light text-[#141418]'
     }`}>
       {/* Enterprise Top Navigation Bar */}
       <Navbar
@@ -173,25 +173,25 @@ export default function App() {
       </main>
 
       {/* Production Clinical Footer */}
-      <footer className={`border-t px-6 py-6 text-xs font-mono transition-colors ${
-        isDark ? 'bg-[#060A12]/80 border-slate-800/70 text-slate-500' : 'bg-white/80 border-slate-200/80 text-slate-500'
+      <footer className={`border-t px-6 py-5 text-xs font-mono transition-colors ${
+        isDark ? 'bg-[#0E0E10]/90 border-[#F5A623]/15 text-[#D4A373]/70' : 'bg-[#F4F1EA]/90 border-amber-900/15 text-stone-600'
       }`}>
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-teal-500" />
-            <span className={`font-semibold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>AuraHealth OS</span>
+            <span className="h-2 w-2 rounded-full bg-[#F5A623]" />
+            <span className={`font-semibold ${isDark ? 'text-[#F4F1EA]' : 'text-stone-900'}`}>AuraHealth OS</span>
             <span aria-hidden="true">·</span>
-            <span>Hospital Operations & Pre-Hospital EMS Platform</span>
+            <span>Autonomous Clinical HUD</span>
             <span aria-hidden="true">·</span>
-            <span className="text-teal-600 dark:text-teal-400">v3.4</span>
+            <span className="text-[#F5A623]">v4.0</span>
           </div>
           <div className="flex items-center gap-3 text-[11px]">
             <span>EMS Telematics</span>
-            <span className="text-slate-600">/</span>
+            <span className="opacity-40">/</span>
             <span>MILP Bed Matrix</span>
-            <span className="text-slate-600">/</span>
+            <span className="opacity-40">/</span>
             <span>Physician Allocation</span>
-            <span className="text-slate-600">/</span>
+            <span className="opacity-40">/</span>
             <span>Blood Reserves</span>
           </div>
         </div>
