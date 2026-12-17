@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActiveTab } from '../types/aura';
 import { getAuraSpeechState, setVoiceEnabled, toggleLiveVoiceConversation } from '../utils/auraVoice';
-import { Printer, Sun, Moon, LayoutDashboard, BedDouble, Truck, Stethoscope, Activity, Volume2, VolumeX, Cpu, Mic, MicOff } from 'lucide-react';
+import { Printer, Sun, Moon, Activity, Volume2, VolumeX, Mic, MicOff, ArrowLeft } from 'lucide-react';
 
 interface NavbarProps {
   activeTab: ActiveTab;
@@ -28,19 +28,19 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('aura_voice_state', syncVoice);
   }, []);
 
-  const navItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'command_center', label: 'AURA HUD', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
-    { id: 'ambulances', label: 'EMS Ambulances', icon: <Truck className="w-3.5 h-3.5" /> },
-    { id: 'resources', label: 'Resources', icon: <BedDouble className="w-3.5 h-3.5" /> },
-    { id: 'doctors', label: 'Doctors', icon: <Stethoscope className="w-3.5 h-3.5" /> },
-    { id: 'aura', label: 'AURA Console', icon: <Cpu className="w-3.5 h-3.5" /> },
-  ];
-
   const showLiveCaption =
     Boolean(speechState.micError) ||
     Boolean(speechState.interimText) ||
     (speechState.speaking && Boolean(speechState.text)) ||
     speechState.liveMode;
+
+  const subViewLabels: Partial<Record<ActiveTab, string>> = {
+    ambulances: 'EMS Ambulances',
+    resources: 'Resource Management',
+    doctors: 'Doctor Allocation',
+    aura: 'AURA Console',
+    specs: 'System Architecture',
+  };
 
   return (
     <header className={`sticky top-0 z-50 transition-colors border-b backdrop-blur-xl ${
@@ -48,63 +48,53 @@ export const Navbar: React.FC<NavbarProps> = ({
         ? 'bg-[#0E0E10]/85 border-[#F5A623]/15 text-[#F4F1EA] shadow-lg shadow-black/40'
         : 'bg-[#F4F1EA]/90 border-amber-900/15 text-[#141418] shadow-xs'
     }`}>
-      {/* Primary Top Bar */}
+      {/* Primary Minimal HUD Bar (No Tabs — Voice/Command Driven) */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-        {/* Zone 1: Brand Wordmark + Brushed Amber Emblem */}
-        <button
-          onClick={() => setActiveTab('command_center')}
-          className="flex items-center gap-2.5 cursor-pointer text-left shrink-0 group"
-        >
-          <span className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all border ${
-            isDark
-              ? 'bg-gradient-to-br from-[#F5A623] to-[#D4A373] text-[#0E0E10] border-[#F4F1EA]/25 shadow-[0_0_18px_rgba(245,166,35,0.28)]'
-              : 'bg-gradient-to-br from-[#D98A16] to-[#B57B45] text-white border-amber-700/20'
-          }`}>
-            <Activity className="w-4 h-4 stroke-[2.5]" />
-          </span>
-          <span className={`text-lg font-bold tracking-tight transition-colors ${
-            isDark ? 'text-[#F4F1EA] group-hover:text-[#F5A623]' : 'text-[#141418] group-hover:text-amber-700'
-          }`}>
-            Aura<span className="text-[#F5A623]">Health</span>
-          </span>
-        </button>
+        {/* Brand Wordmark + Optional Back Pill when in an AURA-opened view */}
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            onClick={() => setActiveTab('command_center')}
+            className="flex items-center gap-2.5 cursor-pointer text-left group"
+          >
+            <span className={`w-8 h-8 rounded-xl flex items-center justify-center transition-all border ${
+              isDark
+                ? 'bg-gradient-to-br from-[#F5A623] to-[#D4A373] text-[#0E0E10] border-[#F4F1EA]/25 shadow-[0_0_18px_rgba(245,166,35,0.28)]'
+                : 'bg-gradient-to-br from-[#D98A16] to-[#B57B45] text-white border-amber-700/20'
+            }`}>
+              <Activity className="w-4 h-4 stroke-[2.5]" />
+            </span>
+            <span className={`text-lg font-bold tracking-tight transition-colors ${
+              isDark ? 'text-[#F4F1EA] group-hover:text-[#F5A623]' : 'text-[#141418] group-hover:text-amber-700'
+            }`}>
+              Aura<span className="text-[#F5A623]">Health</span>
+            </span>
+          </button>
 
-        {/* Zone 2: Pill Navigation Links (Desktop) */}
-        <nav className={`hidden lg:flex items-center gap-1 p-1 rounded-xl border font-mono text-xs ${
-          isDark
-            ? 'bg-[#141418]/90 border-[#F5A623]/15'
-            : 'bg-stone-200/70 border-amber-900/15'
-        }`}>
-          {navItems.map(item => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer ${
-                  isActive
-                    ? isDark
-                      ? 'bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/40 shadow-xs'
-                      : 'bg-white text-amber-800 border border-amber-500/30 font-semibold shadow-xs'
-                    : isDark
-                      ? 'text-[#D4A373]/75 hover:text-[#F4F1EA] hover:bg-white/5 border border-transparent'
-                      : 'text-stone-600 hover:text-stone-900 hover:bg-white/60 border border-transparent'
-                }`}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+          {activeTab !== 'command_center' && (
+            <button
+              onClick={() => setActiveTab('command_center')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-mono cursor-pointer transition-all ${
+                isDark
+                  ? 'bg-[#141418] border-[#F5A623]/25 text-[#F5A623] hover:border-[#F5A623]/60'
+                  : 'bg-white border-amber-900/20 text-amber-800 hover:bg-amber-50'
+              }`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>AURA HUD</span>
+              {subViewLabels[activeTab] && (
+                <span className="opacity-60 hidden sm:inline">· {subViewLabels[activeTab]}</span>
+              )}
+            </button>
+          )}
+        </div>
 
-        {/* Zone 3: Real-Time Talk to AURA + Audio Mute + Theme + Print */}
+        {/* Right Controls: Real-Time Talk to AURA + Audio Mute + Theme + Print */}
         <div className="flex items-center gap-2 shrink-0">
           {speechState.micSupported && (
             <button
               onClick={toggleLiveVoiceConversation}
               title={speechState.liveMode ? 'Stop talking to AURA' : 'Talk to AURA in real time'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-mono font-semibold cursor-pointer transition-all ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-[11px] font-mono font-semibold cursor-pointer transition-all ${
                 speechState.liveMode
                   ? 'bg-[#F5A623] border-[#F4F1EA]/40 text-[#0E0E10] shadow-[0_0_16px_rgba(245,166,35,0.4)]'
                   : isDark
@@ -192,36 +182,11 @@ export const Navbar: React.FC<NavbarProps> = ({
           ) : (
             <>
               <span className="h-2 w-2 rounded-full bg-[#F5A623] animate-pulse shrink-0" />
-              <span>AURA Live Mic Active — Speak anytime (e.g., &ldquo;What is AuraHealth?&rdquo; or &ldquo;Open EMS&rdquo;)</span>
+              <span>AURA Live Mic Active — Speak anytime (e.g., &ldquo;Open EMS&rdquo;, &ldquo;Show beds&rdquo;, &ldquo;What is AURA?&rdquo;)</span>
             </>
           )}
         </div>
       )}
-
-      {/* Responsive Secondary Navigation Strip */}
-      <div className={`lg:hidden flex items-center gap-1.5 px-4 py-2 overflow-x-auto scrollbar-none border-t ${
-        isDark ? 'border-[#F5A623]/15 bg-[#0E0E10]/95' : 'border-amber-900/15 bg-[#F4F1EA]/95'
-      }`}>
-        {navItems.map(item => {
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs whitespace-nowrap rounded-lg font-mono transition-all cursor-pointer ${
-                isActive
-                  ? 'bg-[#F5A623] text-[#0E0E10] font-bold shadow-xs'
-                  : isDark
-                    ? 'text-[#D4A373]/80 hover:text-[#F4F1EA] bg-[#141418] border border-[#F5A623]/15'
-                    : 'text-stone-600 hover:text-stone-900 bg-white border border-amber-900/15'
-              }`}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
     </header>
   );
 };
