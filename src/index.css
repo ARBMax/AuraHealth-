@@ -70,6 +70,36 @@ code, kbd, samp, pre, .font-mono {
   animation: auraPulseSoft 3.2s ease-in-out infinite;
 }
 
+@keyframes auraBlink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  96% { transform: scaleY(0.12); }
+}
+
+@keyframes auraVoiceBar {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+.animate-aura-blink {
+  transform-origin: center;
+  animation: auraBlink 4.8s ease-in-out infinite;
+}
+
+.animate-aura-voice-1 {
+  transform-origin: center;
+  animation: auraVoiceBar 0.55s ease-in-out infinite;
+}
+
+.animate-aura-voice-2 {
+  transform-origin: center;
+  animation: auraVoiceBar 0.42s ease-in-out 0.12s infinite;
+}
+
+.animate-aura-voice-3 {
+  transform-origin: center;
+  animation: auraVoiceBar 0.62s ease-in-out 0.24s infinite;
+}
+
 /* Custom subtle scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

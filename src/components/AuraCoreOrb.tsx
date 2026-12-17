@@ -1,5 +1,4 @@
 import React from 'react';
-import { Mic, MicOff, Cpu } from 'lucide-react';
 
 export type AuraOrbState = 'idle' | 'listening' | 'analyzing' | 'responding';
 
@@ -16,8 +15,8 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
   disabled = false,
   size = 'lg',
 }) => {
-  const dims = size === 'lg' ? 'w-44 h-44 sm:w-48 sm:h-48' : 'w-36 h-36';
-  const coreDims = size === 'lg' ? 'w-24 h-24 sm:w-28 sm:h-28' : 'w-20 h-20';
+  const dims = size === 'lg' ? 'w-48 h-48 sm:w-52 sm:h-52' : 'w-40 h-40';
+  const coreDims = size === 'lg' ? 'w-28 h-28 sm:w-32 sm:h-32' : 'w-24 h-24';
 
   const stateLabel =
     state === 'listening'
@@ -25,8 +24,12 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
       : state === 'analyzing'
         ? 'ANALYZING'
         : state === 'responding'
-          ? 'RESPONDING'
+          ? 'SPEAKING'
           : 'AUTONOMOUS IDLE';
+
+  const isSpeaking = state === 'responding';
+  const isListening = state === 'listening';
+  const isAnalyzing = state === 'analyzing';
 
   return (
     <div className="flex flex-col items-center gap-3">
@@ -34,20 +37,20 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
         type="button"
         onClick={onClick}
         disabled={disabled}
-        title={state === 'listening' ? 'Stop live voice' : 'Tap to speak with AURA'}
+        title={isListening ? 'Stop live voice' : 'Tap to speak with AURA'}
         className={`relative ${dims} flex items-center justify-center cursor-pointer group focus:outline-none disabled:cursor-not-allowed`}
       >
         {/* Warm ambient radial aura */}
         <div
           aria-hidden="true"
           className={`absolute inset-0 rounded-full blur-2xl transition-all duration-500 ${
-            state === 'listening'
-              ? 'bg-[#F5A623]/25 scale-110'
-              : state === 'responding'
-                ? 'bg-[#F5A623]/20 scale-105'
-                : state === 'analyzing'
-                  ? 'bg-[#D4A373]/20 scale-105'
-                  : 'bg-[#F5A623]/10 group-hover:bg-[#F5A623]/18'
+            isListening
+              ? 'bg-[#F5A623]/28 scale-110'
+              : isSpeaking
+                ? 'bg-[#F5A623]/22 scale-105'
+                : isAnalyzing
+                  ? 'bg-[#D4A373]/22 scale-105'
+                  : 'bg-[#F5A623]/12 group-hover:bg-[#F5A623]/20'
           }`}
         />
 
@@ -59,16 +62,16 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
           <circle
             cx="100"
             cy="100"
-            r="92"
+            r="93"
             fill="none"
-            stroke="rgba(245, 166, 35, 0.28)"
+            stroke="rgba(245, 166, 35, 0.3)"
             strokeWidth="1"
             strokeDasharray="18 10 4 10"
           />
           <circle
             cx="100"
             cy="100"
-            r="84"
+            r="85"
             fill="none"
             stroke="rgba(244, 241, 234, 0.14)"
             strokeWidth="0.75"
@@ -86,7 +89,7 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
             cy="100"
             r="74"
             fill="none"
-            stroke={state === 'listening' ? 'rgba(245, 166, 35, 0.65)' : 'rgba(212, 163, 115, 0.32)'}
+            stroke={isListening ? 'rgba(245, 166, 35, 0.7)' : 'rgba(212, 163, 115, 0.35)'}
             strokeWidth="1.25"
             strokeDasharray="6 14"
           />
@@ -95,34 +98,110 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
         {/* Reactive pulse ring */}
         <span
           className={`absolute inset-7 rounded-full border transition-all duration-300 ${
-            state === 'listening'
+            isListening
               ? 'border-[#F5A623]/70 animate-ping'
-              : state === 'responding'
+              : isSpeaking
                 ? 'border-[#F4F1EA]/45 animate-aura-pulse'
                 : 'border-[#F5A623]/20 animate-aura-pulse'
           }`}
         />
 
-        {/* Core Sphere */}
+        {/* Core Sphere with Expressive AURA Holographic Face */}
         <div
-          className={`relative ${coreDims} rounded-full flex flex-col items-center justify-center transition-all duration-300 border ${
-            state === 'listening'
-              ? 'bg-gradient-to-br from-[#F5A623] to-[#D4A373] text-[#0E0E10] border-[#F4F1EA]/60 shadow-[0_0_35px_rgba(245,166,35,0.45)] scale-105'
-              : state === 'responding'
-                ? 'bg-gradient-to-br from-[#1C1C22] to-[#121216] text-[#F5A623] border-[#F5A623]/60 shadow-[0_0_28px_rgba(245,166,35,0.3)] scale-102'
-                : 'bg-gradient-to-br from-[#18181E] to-[#0E0E10] text-[#F4F1EA] border-[#F5A623]/30 group-hover:border-[#F5A623]/65 shadow-[0_0_20px_rgba(245,166,35,0.12)]'
+          className={`relative ${coreDims} rounded-full flex flex-col items-center justify-center transition-all duration-300 border overflow-hidden ${
+            isListening
+              ? 'bg-gradient-to-b from-[#1E1B14] to-[#0E0E10] border-[#F5A623]/80 shadow-[0_0_36px_rgba(245,166,35,0.42)] scale-105'
+              : isSpeaking
+                ? 'bg-gradient-to-b from-[#1C1A16] to-[#0E0E10] border-[#F5A623]/65 shadow-[0_0_28px_rgba(245,166,35,0.3)] scale-102'
+                : 'bg-gradient-to-b from-[#18181E] to-[#0E0E10] border-[#F5A623]/35 group-hover:border-[#F5A623]/70 shadow-[0_0_22px_rgba(245,166,35,0.14)]'
           }`}
         >
-          {state === 'listening' ? (
-            <Mic className="w-7 h-7 animate-pulse" />
-          ) : state === 'responding' || state === 'analyzing' ? (
-            <Cpu className="w-7 h-7 text-[#F5A623] animate-spin" style={{ animationDuration: '6s' }} />
-          ) : (
-            <MicOff className="w-6 h-6 text-[#F5A623]/85 group-hover:text-[#F5A623] transition-colors" />
-          )}
-          <span className="mt-1 text-[9px] font-mono tracking-[0.2em] uppercase opacity-80">
-            AURA
-          </span>
+          {/* Subtle inner visor sheen */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-b from-[#F5A623]/10 via-transparent to-transparent pointer-events-none"
+          />
+
+          {/* Holographic Face SVG */}
+          <svg viewBox="0 0 120 120" className="w-20 h-20 sm:w-24 sm:h-24 relative z-10">
+            {/* Temple / Cheek HUD Framing Brackets */}
+            <path
+              d="M 22 44 L 16 52 L 16 68 L 22 76"
+              fill="none"
+              stroke="rgba(212, 163, 115, 0.45)"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 98 44 L 104 52 L 104 68 L 98 76"
+              fill="none"
+              stroke="rgba(212, 163, 115, 0.45)"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+
+            {/* Expressive Eyes (blink in idle/responding, widen in listening, narrow in analyzing) */}
+            <g className={isListening || isAnalyzing ? '' : 'animate-aura-blink'}>
+              {/* Left Eye */}
+              <rect
+                x="33"
+                y={isAnalyzing ? '48' : '44'}
+                width="18"
+                height={isAnalyzing ? '5' : isListening ? '12' : '9'}
+                rx="4.5"
+                fill={isListening ? '#F4F1EA' : '#F5A623'}
+                className="transition-all duration-200"
+              />
+              {/* Left Eye Highlight */}
+              <circle
+                cx="45"
+                cy={isAnalyzing ? '50' : '47'}
+                r="1.6"
+                fill="#0E0E10"
+                opacity="0.45"
+              />
+
+              {/* Right Eye */}
+              <rect
+                x="69"
+                y={isAnalyzing ? '48' : '44'}
+                width="18"
+                height={isAnalyzing ? '5' : isListening ? '12' : '9'}
+                rx="4.5"
+                fill={isListening ? '#F4F1EA' : '#F5A623'}
+                className="transition-all duration-200"
+              />
+              {/* Right Eye Highlight */}
+              <circle
+                cx="81"
+                cy={isAnalyzing ? '50' : '47'}
+                r="1.6"
+                fill="#0E0E10"
+                opacity="0.45"
+              />
+            </g>
+
+            {/* Reactive Voice Waveform Mouth */}
+            {isSpeaking || isListening ? (
+              <g>
+                <rect x="40" y="72" width="3.5" height="12" rx="1.75" fill="#F5A623" className="animate-aura-voice-1" />
+                <rect x="47" y="69" width="3.5" height="18" rx="1.75" fill="#F4F1EA" className="animate-aura-voice-2" />
+                <rect x="54" y="67" width="3.5" height="22" rx="1.75" fill="#F5A623" className="animate-aura-voice-3" />
+                <rect x="61" y="67" width="3.5" height="22" rx="1.75" fill="#F5A623" className="animate-aura-voice-2" />
+                <rect x="68" y="69" width="3.5" height="18" rx="1.75" fill="#F4F1EA" className="animate-aura-voice-1" />
+                <rect x="75" y="72" width="3.5" height="12" rx="1.75" fill="#F5A623" className="animate-aura-voice-3" />
+              </g>
+            ) : (
+              /* Calm Subtle Smile / Resting Horizon Line */
+              <path
+                d="M 44 76 Q 60 82 76 76"
+                fill="none"
+                stroke="#D4A373"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              />
+            )}
+          </svg>
         </div>
       </button>
 
@@ -130,9 +209,9 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
       <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#141418]/90 border border-[#F5A623]/25 text-[10px] font-mono tracking-widest text-[#F5A623]">
         <span
           className={`h-1.5 w-1.5 rounded-full ${
-            state === 'listening'
+            isListening
               ? 'bg-[#F5A623] animate-ping'
-              : state === 'responding'
+              : isSpeaking
                 ? 'bg-[#F4F1EA] animate-pulse'
                 : 'bg-[#F5A623]/80'
           }`}
