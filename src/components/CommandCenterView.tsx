@@ -22,6 +22,7 @@ import {
 import { getAuraSpeechState, toggleLiveVoiceConversation, speakAsAura } from '../utils/auraVoice';
 import { handleInlineAction, handleUserMessageForAura, loadAuraChat, AuraChatMessage } from '../utils/auraBrain';
 import { AuraCoreOrb, AuraOrbState } from './AuraCoreOrb';
+import { AddPatientModal, loadAddedPatients } from './AddPatientModal';
 import { ActiveTab, AmbulanceDispatch, Doctor } from '../types/aura';
 import {
   BedDouble,
@@ -38,6 +39,7 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
+  UserPlus,
 } from 'lucide-react';
 
 interface CommandCenterViewProps {
@@ -67,6 +69,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const isSendingRef = useRef(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
+  const [isAddPatientOpen, setIsAddPatientOpen] = useState(false);
+  const [addedPatientsCount, setAddedPatientsCount] = useState(() => loadAddedPatients().length);
   const [currentTime, setCurrentTime] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
@@ -105,6 +109,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       setBeds(loadLiveBeds());
       setBlood(loadLiveBlood());
     };
+    const onPatients = () => setAddedPatientsCount(loadAddedPatients().length);
 
     window.addEventListener('aura_ambulance_sync', onSync);
     window.addEventListener('aura_voice_state', onVoice);
@@ -113,6 +118,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     window.addEventListener('aura_audit_update', onAudit);
     window.addEventListener('aura_assignment_mode', onMode);
     window.addEventListener('aura_resources_update', onResources);
+    window.addEventListener('aura_patients_update', onPatients);
     return () => {
       window.clearInterval(pollId);
       window.clearInterval(timeInterval);
@@ -123,6 +129,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       window.removeEventListener('aura_audit_update', onAudit);
       window.removeEventListener('aura_assignment_mode', onMode);
       window.removeEventListener('aura_resources_update', onResources);
+      window.removeEventListener('aura_patients_update', onPatients);
     };
   }, []);
 
@@ -197,7 +204,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const oMinusPct = Math.min(100, Math.round((totalOminus / 12) * 100));
   const oMinusLow = totalOminus < 6;
   const inboundUnits = fleet.filter((u) => u.status === 'Inbound to Hospital');
-  const activePatientsCount = initialPatients.length + inboundUnits.length;
+  const activePatientsCount = initialPatients.length + inboundUnits.length + addedPatientsCount;
   const availableDocs = doctors.filter((d) => d.status === 'Available').length;
   const docReadyPct = doctors.length > 0 ? Math.round((availableDocs / doctors.length) * 100) : 0;
   const avgEta =
@@ -394,6 +401,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             </span>
             <span>·</span>
             <span className="text-[#F4F1EA] font-semibold">{activePatientsCount} Patients</span>
+            <button
+              type="button"
+              onClick={() => setIsAddPatientOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F5A623] text-[#0E0E10] text-[10px] font-bold uppercase tracking-wider hover:brightness-110 cursor-pointer"
+            >
+              <UserPlus className="w-3 h-3" />
+              <span>Add Patient</span>
+            </button>
           </div>
         </div>
 
@@ -757,6 +772,15 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
           </div>
         )}
       </div>
+      <AddPatientModal
+        isOpen={isAddPatientOpen}
+        onClose={() => setIsAddPatientOpen(false)}
+        onPatientAdded={(summary) => {
+          showToast(summary);
+          speakAsAura(summary, { interrupt: true });
+        }}
+        isDark={isDark}
+      />
     </div>
   );
 };
