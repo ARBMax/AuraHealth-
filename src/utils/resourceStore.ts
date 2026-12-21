@@ -3,7 +3,7 @@ import { initialBeds, initialBloodInventory } from '../data/mockDiagnosticData';
 import { loadAmbulanceDispatches } from './ambulanceStorage';
 import { autoOptimizeResourcesWithJarvis } from './jarvisEngine';
 
-const BEDS_KEY = 'aura_live_beds_v1';
+const BEDS_KEY = 'aura_live_beds_v2';
 const BLOOD_KEY = 'aura_live_blood_v1';
 const RESOURCE_EVENT = 'aura_resources_update';
 

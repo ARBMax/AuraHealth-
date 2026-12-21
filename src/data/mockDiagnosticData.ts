@@ -258,25 +258,25 @@ export const initialPatients: PatientRecord[] = [
 ];
 
 export const initialBeds: BedUnit[] = [
-  { id: "ICU-01", ward: "ICU", roomNumber: "ICU-101", status: "Occupied", patientId: "PAT-PREV-1", patientName: "J. Miller (Septic Shock)", ventilatorEquipped: true },
-  { id: "ICU-02", ward: "ICU", roomNumber: "ICU-102", status: "Occupied", patientId: "PAT-101", patientName: "A. Patel (B-ALL Blast Crisis)", ventilatorEquipped: true },
+  { id: "ICU-01", ward: "ICU", roomNumber: "ICU-101", status: "Available", ventilatorEquipped: true },
+  { id: "ICU-02", ward: "ICU", roomNumber: "ICU-102", status: "Available", ventilatorEquipped: true },
   { id: "ICU-03", ward: "ICU", roomNumber: "ICU-103", status: "Available", ventilatorEquipped: true },
   { id: "ICU-04", ward: "ICU", roomNumber: "ICU-104", status: "Cleaning", ventilatorEquipped: true },
   
-  { id: "ISO-01", ward: "Negative-Pressure Isolation", roomNumber: "ISO-201", status: "Occupied", patientId: "PAT-102", patientName: "D. Vance (P. falciparum)", airChangesPerHour: 14.2, ventilatorEquipped: true },
+  { id: "ISO-01", ward: "Negative-Pressure Isolation", roomNumber: "ISO-201", status: "Available", airChangesPerHour: 14.2, ventilatorEquipped: true },
   { id: "ISO-02", ward: "Negative-Pressure Isolation", roomNumber: "ISO-202", status: "Available", airChangesPerHour: 13.8, ventilatorEquipped: true },
   { id: "ISO-03", ward: "Negative-Pressure Isolation", roomNumber: "ISO-203", status: "Maintenance", airChangesPerHour: 12.0, ventilatorEquipped: false },
   
-  { id: "HEM-01", ward: "Hematology / Oncology", roomNumber: "HEM-301", status: "Occupied", patientId: "PAT-PREV-2", patientName: "M. Torres (AML M4)", ventilatorEquipped: false },
+  { id: "HEM-01", ward: "Hematology / Oncology", roomNumber: "HEM-301", status: "Available", ventilatorEquipped: false },
   { id: "HEM-02", ward: "Hematology / Oncology", roomNumber: "HEM-302", status: "Available", ventilatorEquipped: false },
-  { id: "HEM-03", ward: "Hematology / Oncology", roomNumber: "HEM-303", status: "Occupied", patientId: "PAT-PREV-3", patientName: "S. Cohen (Lymphoma)", ventilatorEquipped: false },
+  { id: "HEM-03", ward: "Hematology / Oncology", roomNumber: "HEM-303", status: "Available", ventilatorEquipped: false },
   { id: "HEM-04", ward: "Hematology / Oncology", roomNumber: "HEM-304", status: "Available", ventilatorEquipped: false },
   
-  { id: "STEP-01", ward: "Emergency Step-Down", roomNumber: "STEP-110", status: "Occupied", patientId: "PAT-103", patientName: "R. Evans (Pneumonia/Sepsis)", ventilatorEquipped: false },
+  { id: "STEP-01", ward: "Emergency Step-Down", roomNumber: "STEP-110", status: "Available", ventilatorEquipped: false },
   { id: "STEP-02", ward: "Emergency Step-Down", roomNumber: "STEP-111", status: "Available", ventilatorEquipped: false },
   { id: "STEP-03", ward: "Emergency Step-Down", roomNumber: "STEP-112", status: "Cleaning", ventilatorEquipped: false },
 
-  { id: "GEN-01", ward: "General Ward", roomNumber: "GEN-401", status: "Occupied", patientName: "E. Zhang", ventilatorEquipped: false },
+  { id: "GEN-01", ward: "General Ward", roomNumber: "GEN-401", status: "Available", ventilatorEquipped: false },
   { id: "GEN-02", ward: "General Ward", roomNumber: "GEN-402", status: "Available", ventilatorEquipped: false },
   { id: "GEN-03", ward: "General Ward", roomNumber: "GEN-403", status: "Available", ventilatorEquipped: false }
 ];
