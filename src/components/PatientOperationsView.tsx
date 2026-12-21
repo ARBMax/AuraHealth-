@@ -164,7 +164,7 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
       {/* Clean Page Header + Segmented Domain Switcher */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <p className="text-xs font-mono uppercase tracking-wider text-teal-600 dark:text-teal-400 font-semibold mb-1">
+          <p className="text-xs font-mono uppercase tracking-wider text-[#F5A623] font-semibold mb-1">
             Hospital Operations
           </p>
           <h1 className={`text-2xl sm:text-3xl font-bold tracking-tight ${headingColor}`}>
@@ -173,8 +173,8 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
         </div>
 
         {/* Clean Segmented Tabs (One focused domain at a time) */}
-        <div className={`inline-flex items-center gap-1 p-1 rounded-xl border text-xs font-medium self-start md:self-auto ${
-          isDark ? 'bg-[#0C1322]/90 border-slate-800/80' : 'bg-slate-100 border-slate-200'
+        <div className={`inline-flex items-center gap-1 p-1 rounded-xl border text-xs font-mono self-start md:self-auto ${
+          isDark ? 'bg-[#141418]/90 border-[#F5A623]/20' : 'bg-stone-100 border-amber-900/15'
         }`}>
           {[
             { id: 'beds', label: 'Beds & Isolation' },
@@ -186,7 +186,7 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
               onClick={() => setResourceCategory(tab.id as any)}
               className={`px-3.5 py-2 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                 resourceCategory === tab.id
-                  ? isDark ? 'bg-teal-500 text-slate-950 font-bold' : 'bg-white text-teal-700 font-semibold shadow-xs'
+                  ? 'bg-[#F5A623] text-[#0E0E10] font-bold shadow-xs'
                   : mutedTextColor
               }`}
             >
@@ -212,19 +212,19 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
           {/* 1. Bed Allocation Module */}
           {resourceCategory === 'beds' && (
             <div className={`p-6 rounded-2xl border space-y-5 ${cardBg}`}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800/80 pb-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#F5A623]/15 pb-4">
                 <div className="flex items-center gap-2.5">
-                  <BedDouble className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                  <BedDouble className="w-5 h-5 text-[#F5A623]" />
                   <div>
                     <h2 className={`text-base font-bold ${headingColor}`}>
                       Hospital Bed & Isolation Matrix
                     </h2>
                     <p className={`text-xs ${mutedTextColor}`}>
-                      AURA automatically balances ICU and HEPA isolation beds on intake. Click any bed only if manual override is needed.
+                      AURA automatically balances ICU and HEPA isolation beds on intake. Click any bed to toggle.
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-teal-500/10 text-teal-600 dark:text-teal-400 border border-teal-500/25 text-xs font-semibold self-start sm:self-auto">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/30 text-xs font-mono font-semibold self-start sm:self-auto">
                   ✓ Auto-Allocated by AURA
                 </span>
               </div>
@@ -232,6 +232,7 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
                 {beds.map(bed => {
                   const isOccupied = bed.status === 'Occupied';
+                  const isAvailable = bed.status === 'Available';
                   const isIso = bed.ward === 'Negative-Pressure Isolation';
 
                   return (
@@ -239,16 +240,28 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                       key={bed.id}
                       onClick={() => handleToggleBedStatus(bed.id)}
                       title="Click to toggle bed status"
-                      className={`p-3 rounded-xl border text-xs font-mono space-y-1 transition-all cursor-pointer hover:-translate-y-0.5 ${
-                        isOccupied
-                          ? isDark ? 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600' : 'bg-slate-100 border-slate-300 text-slate-700 hover:border-slate-400'
-                          : isDark ? 'bg-slate-950 border-emerald-800/60 text-emerald-400 hover:border-emerald-500' : 'bg-emerald-50 border-emerald-300 text-emerald-800 font-semibold hover:border-emerald-500'
+                      className={`p-3.5 rounded-xl border text-xs font-mono space-y-1.5 transition-all cursor-pointer hover:-translate-y-0.5 ${
+                        isAvailable
+                          ? isDark
+                            ? 'bg-[#F5A623]/10 border-[#F5A623]/45 text-[#F4F1EA] hover:border-[#F5A623]'
+                            : 'bg-amber-50 border-amber-400 text-stone-900 hover:border-amber-600'
+                          : isOccupied
+                            ? isDark
+                              ? 'bg-[#141418] border-white/15 text-[#F4F1EA]/90 hover:border-[#F5A623]/40'
+                              : 'bg-stone-100 border-stone-300 text-stone-800 hover:border-stone-400'
+                            : isDark
+                              ? 'bg-[#0E0E10] border-white/10 text-[#D4A373]/75 hover:border-[#F5A623]/35'
+                              : 'bg-stone-50 border-stone-200 text-stone-600'
                       }`}
                     >
                       <div className="flex justify-between items-center text-[10px]">
-                        <span className="text-slate-400">{bed.id}</span>
-                        <span className={`px-1 py-0.2 rounded font-bold ${
-                          isOccupied ? 'bg-slate-200 dark:bg-slate-800 text-slate-600' : 'bg-emerald-200 dark:bg-emerald-950 text-emerald-800'
+                        <span className="font-bold text-[#D4A373]">{bed.id}</span>
+                        <span className={`px-2 py-0.5 rounded-full font-bold ${
+                          isAvailable
+                            ? 'bg-[#F5A623] text-[#0E0E10]'
+                            : isOccupied
+                              ? isDark ? 'bg-white/10 text-[#F4F1EA]' : 'bg-stone-300 text-stone-800'
+                              : isDark ? 'bg-amber-500/15 text-amber-300' : 'bg-amber-100 text-amber-800'
                         }`}>
                           {bed.status}
                         </span>
@@ -257,7 +270,7 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
                       <div className={`font-bold truncate ${headingColor}`}>{bed.ward.split(' ')[0]}</div>
 
                       {isIso && (
-                        <div className="text-[10px] text-teal-600 dark:text-teal-400">
+                        <div className="text-[10px] text-[#F5A623]">
                           {bed.airChangesPerHour} ACH (HEPA)
                         </div>
                       )}
