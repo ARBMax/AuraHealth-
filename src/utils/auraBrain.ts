@@ -50,7 +50,18 @@ export const loadAuraChat = (): AuraChatMessage[] => {
     const raw = localStorage.getItem(CHAT_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const seenWelcome = new Set<string>();
+        const cleaned = parsed.filter((m: AuraChatMessage) => {
+          if (m.id === 'welcome' || (m.text && m.text.startsWith('I am AURA, your clinical operations co-pilot.'))) {
+            if (m.sender !== 'aura') return false;
+            if (seenWelcome.has('welcome')) return false;
+            seenWelcome.add('welcome');
+          }
+          return true;
+        });
+        if (cleaned.length > 0) return cleaned;
+      }
     }
   } catch {
     // ignore

@@ -113,15 +113,15 @@ export const OSSidebar: React.FC<OSSidebarProps> = ({
                         ? 'bg-[#F5A623]/14 border-[#F5A623]/50 text-[#F5A623] shadow-[0_0_16px_rgba(245,166,35,0.12)]'
                         : 'bg-white border-amber-600/35 text-amber-800 shadow-xs'
                       : isDark
-                        ? 'border-transparent text-[#D4A373]/80 hover:text-[#F4F1EA] hover:bg-white/[0.04]'
+                        ? 'border-transparent text-[#F4F1EA]/75 hover:text-[#F4F1EA] hover:bg-white/[0.04]'
                         : 'border-transparent text-stone-600 hover:text-stone-900 hover:bg-white/60'
                   } ${collapsed ? 'justify-center px-2' : ''}`}
                 >
-                  <span className={isActive ? 'text-[#F5A623]' : 'opacity-80'}>{mod.icon}</span>
+                  <span className={isActive ? 'text-[#F5A623]' : 'text-[#D4A373]/85'}>{mod.icon}</span>
                   {!collapsed && (
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold truncate">{mod.label}</div>
-                      <div className="text-[10px] font-mono opacity-65 truncate">{mod.subtitle}</div>
+                      <div className={`text-[10px] font-mono truncate ${isActive ? 'text-[#F5A623]/85' : isDark ? 'text-[#D4A373]/75' : 'text-stone-500'}`}>{mod.subtitle}</div>
                     </div>
                   )}
                   {!collapsed && isActive && (
