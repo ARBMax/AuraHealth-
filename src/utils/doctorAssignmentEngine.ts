@@ -52,16 +52,32 @@ export const setAssignmentMode = (mode: AssignmentMode) => {
 };
 
 export const loadLiveDoctors = (): Doctor[] => {
+  const freshBase = initialDoctors.map((d) => ({ ...d, currentPatientIds: [...d.currentPatientIds] }));
   try {
     const raw = localStorage.getItem(DOCTORS_STATE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        // Always keep canonical metadata (name, badgeNumber, specialty, location) from initialDoctors
+        // while preserving live runtime status & assigned patient loads.
+        return freshBase.map((base) => {
+          const saved = parsed.find((d: Doctor) => d.id === base.id);
+          if (!saved) return base;
+          return {
+            ...base,
+            status: saved.status ?? base.status,
+            currentPatientIds: Array.isArray(saved.currentPatientIds)
+              ? saved.currentPatientIds
+              : base.currentPatientIds,
+            assignedInboundUnitId: saved.assignedInboundUnitId ?? base.assignedInboundUnitId,
+          };
+        });
+      }
     }
   } catch {
     // ignore
   }
-  return initialDoctors.map((d) => ({ ...d, currentPatientIds: [...d.currentPatientIds] }));
+  return freshBase;
 };
 
 export const saveLiveDoctors = (doctors: Doctor[]) => {
@@ -88,13 +104,13 @@ export const loadAssignmentAudit = (): AssignmentAuditEntry[] => {
       id: 'aud-init-1',
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       doctorId: 'DOC-01',
-      doctorName: 'Dr. Elena Rostova',
-      specialty: 'Trauma Surgery',
-      caseLabel: 'Trauma Bay 1 Standby',
-      urgency: 'Critical',
+      doctorName: 'Dr. Alex Vance',
+      specialty: 'Internal Medicine',
+      caseLabel: 'General Ward Standby',
+      urgency: 'Urgent',
       trigger: 'Auto',
       status: 'AUTO-ASSIGNED',
-      rationale: 'Best Trauma Surgery match with 0/3 load on duty.',
+      rationale: 'Best Internal Medicine match (Badge #800) with 0/4 load on duty.',
     },
   ];
 };
@@ -111,7 +127,10 @@ const saveAssignmentAudit = (entries: AssignmentAuditEntry[]) => {
 export const inferSpecialtyFromText = (text: string): string | null => {
   const lower = text.toLowerCase();
   if (lower.includes('cardiac') || lower.includes('stemi') || lower.includes('heart') || lower.includes('chest')) {
-    return 'Interventional Cardiology';
+    return 'Cardiology';
+  }
+  if (lower.includes('internal') || lower.includes('general') || lower.includes('fever') || lower.includes('ward')) {
+    return 'Internal Medicine';
   }
   if (lower.includes('trauma') || lower.includes('collision') || lower.includes('bleed') || lower.includes('mvc')) {
     return 'Trauma Surgery';
