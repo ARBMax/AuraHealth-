@@ -1,17 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { initialBeds, initialBloodInventory, initialPatients } from '../data/mockDiagnosticData';
 import { loadAmbulanceDispatches, fetchRemoteAmbulances, saveAmbulanceDispatches } from '../utils/ambulanceStorage';
-import { initialDoctors } from '../data/mockDoctorData';
 import {
   autoHandleDispatchesWithJarvis,
   autoOptimizeResourcesWithJarvis,
-  loadJarvisLogs,
-  JarvisLogEntry,
 } from '../utils/jarvisEngine';
+import {
+  AssignmentAuditEntry,
+  AssignmentMode,
+  getAssignmentMode,
+  loadAssignmentAudit,
+  loadLiveDoctors,
+  setAssignmentMode,
+  undoAssignment,
+} from '../utils/doctorAssignmentEngine';
 import { getAuraSpeechState, toggleLiveVoiceConversation, speakAsAura } from '../utils/auraVoice';
-import { handleUserMessageForAura, loadAuraChat, AuraChatMessage } from '../utils/auraBrain';
+import { handleInlineAction, handleUserMessageForAura, loadAuraChat, AuraChatMessage } from '../utils/auraBrain';
 import { AuraCoreOrb, AuraOrbState } from './AuraCoreOrb';
-import { ActiveTab, AmbulanceDispatch } from '../types/aura';
+import { ActiveTab, AmbulanceDispatch, Doctor } from '../types/aura';
 import {
   BedDouble,
   Droplet,
@@ -24,6 +30,9 @@ import {
   Mic,
   ArrowUpRight,
   Cpu,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface CommandCenterViewProps {
@@ -42,16 +51,20 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   onNavigateToTab,
 }) => {
   const [fleet, setFleet] = useState<AmbulanceDispatch[]>([]);
-  const [jarvisLogs, setJarvisLogs] = useState<JarvisLogEntry[]>(() => loadJarvisLogs());
+  const [doctors, setDoctors] = useState<Doctor[]>(() => loadLiveDoctors());
+  const [auditLog, setAuditLog] = useState<AssignmentAuditEntry[]>(() => loadAssignmentAudit());
+  const [mode, setMode] = useState<AssignmentMode>(() => getAssignmentMode());
+  const [auditExpanded, setAuditExpanded] = useState<boolean>(false);
   const [speechState, setSpeechState] = useState(() => getAuraSpeechState());
   const [chatHistory, setChatHistory] = useState<AuraChatMessage[]>(() => loadAuraChat());
-  const [activeSector, setActiveSector] = useState<SectorKey>('ems');
+  const [activeSector, setActiveSector] = useState<SectorKey>('doctors');
   const [commandInput, setCommandInput] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   const [{ nextBeds: initialAutoBeds, nextBlood: initialAutoBlood }] = useState(() =>
     autoOptimizeResourcesWithJarvis(initialBeds, initialBloodInventory, [], loadAmbulanceDispatches())
@@ -64,7 +77,6 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       const { updated, changed } = autoHandleDispatchesWithJarvis(incoming);
       setFleet(updated);
       if (changed) saveAmbulanceDispatches(updated);
-      setJarvisLogs(loadJarvisLogs());
     };
 
     processFleet(loadAmbulanceDispatches());
@@ -81,23 +93,33 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     }, 30000);
 
     const onSync = () => processFleet(loadAmbulanceDispatches());
-    const onLog = () => setJarvisLogs(loadJarvisLogs());
     const onVoice = () => setSpeechState(getAuraSpeechState());
     const onChat = () => setChatHistory(loadAuraChat());
+    const onDocs = () => setDoctors(loadLiveDoctors());
+    const onAudit = () => setAuditLog(loadAssignmentAudit());
+    const onMode = () => setMode(getAssignmentMode());
 
     window.addEventListener('aura_ambulance_sync', onSync);
-    window.addEventListener('aura_jarvis_log', onLog);
     window.addEventListener('aura_voice_state', onVoice);
     window.addEventListener('aura_chat_update', onChat);
+    window.addEventListener('aura_doctors_update', onDocs);
+    window.addEventListener('aura_audit_update', onAudit);
+    window.addEventListener('aura_assignment_mode', onMode);
     return () => {
       window.clearInterval(pollId);
       window.clearInterval(timeInterval);
       window.removeEventListener('aura_ambulance_sync', onSync);
-      window.removeEventListener('aura_jarvis_log', onLog);
       window.removeEventListener('aura_voice_state', onVoice);
       window.removeEventListener('aura_chat_update', onChat);
+      window.removeEventListener('aura_doctors_update', onDocs);
+      window.removeEventListener('aura_audit_update', onAudit);
+      window.removeEventListener('aura_assignment_mode', onMode);
     };
   }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatHistory.length]);
 
   const showToast = (msg: string) => {
     setActionToast(msg);
@@ -153,6 +175,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     showToast('O-Negative reserve +2 units.');
   };
 
+  const latestAuraMsg = [...chatHistory].reverse().find((m) => m.sender === 'aura');
+
   const orbState: AuraOrbState =
     speechState.liveMode && speechState.listening
       ? 'listening'
@@ -160,16 +184,17 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         ? 'analyzing'
         : speechState.speaking
           ? 'responding'
-          : 'idle';
+          : latestAuraMsg?.awaitingReply
+            ? 'waiting'
+            : 'idle';
 
   const totalBeds = beds.length;
   const openBeds = beds.filter((b) => b.status === 'Available').length;
   const totalOminus = blood.find((b) => b.bloodType === 'O-')?.prbcUnits || 0;
   const inboundUnits = fleet.filter((u) => u.status === 'Inbound to Hospital');
   const activePatientsCount = initialPatients.length + inboundUnits.length;
-  const availableDocs = initialDoctors.filter((d) => d.status === 'Available').length;
+  const availableDocs = doctors.filter((d) => d.status === 'Available').length;
   const closestAmbulance = inboundUnits[0] || fleet[0];
-  const latestAuraMsg = [...chatHistory].reverse().find((m) => m.sender === 'aura');
 
   const cardClass = isDark ? 'hud-card' : 'hud-card-light';
   const headingColor = isDark ? 'text-[#F4F1EA]' : 'text-[#141418]';
@@ -194,14 +219,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       key: 'beds',
       label: 'ICU & Beds',
       metric: `${openBeds}/${totalBeds} Open`,
-      sub: 'Click to toggle beds',
+      sub: 'Tap to toggle beds',
       icon: <BedDouble className="w-4 h-4 text-[#F5A623]" />,
     },
     {
       key: 'doctors',
-      label: 'On-Shift Leads',
-      metric: `${availableDocs}/${initialDoctors.length} Ready`,
-      sub: '1-tap stat callback',
+      label: 'Doctor Routing',
+      metric: `${availableDocs}/${doctors.length} Ready`,
+      sub: 'Load & audit live',
       icon: <Stethoscope className="w-4 h-4 text-[#D4A373]" />,
     },
     {
@@ -214,7 +239,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   ];
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {actionToast && (
         <div
           className={`p-3 rounded-xl border text-xs font-mono flex items-center gap-2 ${
@@ -227,33 +252,53 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       )}
 
       {/* MAIN IMMERSIVE AURA STAGE */}
-      <div className={`relative rounded-3xl p-6 sm:p-8 overflow-hidden ${cardClass}`}>
+      <div className={`relative rounded-3xl p-5 sm:p-7 overflow-hidden ${cardClass}`}>
         {/* Precision Corner Reticles */}
         <span className="pointer-events-none absolute top-3 left-3 w-3 h-3 border-t border-l border-[#F5A623]/45" />
         <span className="pointer-events-none absolute top-3 right-3 w-3 h-3 border-t border-r border-[#F5A623]/45" />
         <span className="pointer-events-none absolute bottom-3 left-3 w-3 h-3 border-b border-l border-[#F5A623]/45" />
         <span className="pointer-events-none absolute bottom-3 right-3 w-3 h-3 border-b border-r border-[#F5A623]/45" />
 
-        {/* Stage Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono mb-6">
+        {/* Stage Header with Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono mb-6">
           <div className="flex items-center gap-2 text-[#F5A623]">
             <Cpu className="w-3.5 h-3.5 animate-pulse" />
-            <span className="tracking-widest uppercase font-semibold">AURA · Autonomous Hospital Core</span>
+            <span className="tracking-widest uppercase font-semibold">AURA · Clinical Co-Pilot</span>
           </div>
+
+          {/* Manual / Assist / Auto-Pilot Mode Switcher */}
+          <div className={`inline-flex items-center gap-1 p-1 rounded-xl border ${subSurface}`}>
+            {(['manual', 'assist', 'autopilot'] as AssignmentMode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  setAssignmentMode(m);
+                  showToast(`Routing mode switched to ${m.toUpperCase()}.`);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[10px] uppercase tracking-wider font-semibold cursor-pointer transition-all ${
+                  mode === m
+                    ? 'bg-[#F5A623] text-[#0E0E10]'
+                    : `${mutedColor} hover:text-[#F4F1EA]`
+                }`}
+              >
+                {m === 'autopilot' ? 'Auto-Pilot' : m === 'assist' ? 'Assist' : 'Manual'}
+              </button>
+            ))}
+          </div>
+
           <div className={`flex items-center gap-3 ${mutedColor}`}>
             <span className="inline-flex items-center gap-1">
               <Clock className="w-3 h-3 text-[#F5A623]" />
               {currentTime}
             </span>
             <span>·</span>
-            <span className="text-[#F4F1EA] font-semibold">{activePatientsCount} Active Patients</span>
-            <span>·</span>
-            <span>Throughput 94.8% (+12.4%)</span>
+            <span className="text-[#F4F1EA] font-semibold">{activePatientsCount} Patients</span>
           </div>
         </div>
 
-        {/* Centerpiece: Left Sector Nodes | AURA Face | Right Sector Nodes */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        {/* Centerpiece: Left Sector Nodes | AURA Face + Live Dialogue | Right Sector Nodes */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Orbital Nodes */}
           <div className="lg:col-span-3 space-y-3 order-2 lg:order-1">
             {sectors.slice(0, 2).map((sec) => {
@@ -280,7 +325,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             })}
           </div>
 
-          {/* Center: AURA Holographic Face + Live Voice Readout */}
+          {/* Center: AURA Holographic Face + Conversational Thread */}
           <div className="lg:col-span-6 flex flex-col items-center gap-4 order-1 lg:order-2">
             <AuraCoreOrb
               state={orbState}
@@ -289,12 +334,110 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               size="lg"
             />
 
-            <div className={`w-full max-w-md p-3.5 rounded-2xl border text-center text-xs leading-relaxed ${subSurface}`}>
-              <p className={headingColor}>
-                {speechState.interimText
-                  ? `"${speechState.interimText}"`
-                  : latestAuraMsg?.text || 'Tap my face to speak, or ask me anything below.'}
-              </p>
+            {/* Live Conversational Thread with Inline Action Cards */}
+            <div className={`w-full rounded-2xl border p-3.5 space-y-2.5 max-h-56 overflow-y-auto ${subSurface}`}>
+              {chatHistory.slice(-4).map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`p-2.5 rounded-xl text-xs leading-relaxed ${
+                    msg.sender === 'aura'
+                      ? isDark
+                        ? 'bg-[#141418] border border-[#F5A623]/20 text-[#F4F1EA]'
+                        : 'bg-white border border-amber-900/15 text-stone-900'
+                      : isDark
+                        ? 'bg-[#F5A623]/12 border border-[#F5A623]/25 text-[#F4F1EA] ml-8'
+                        : 'bg-amber-50 border border-amber-200 text-stone-900 ml-8'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-mono mb-1">
+                    <span className={msg.sender === 'aura' ? 'text-[#F5A623] font-bold' : mutedColor}>
+                      {msg.sender === 'aura' ? 'AURA' : 'YOU'}
+                    </span>
+                    <span className="opacity-50">{msg.time}</span>
+                  </div>
+                  <p>{msg.text}</p>
+                  {msg.actions && msg.actions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[#F5A623]/15">
+                      {msg.actions.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={() => handleInlineAction(act)}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-mono font-semibold cursor-pointer transition-all ${
+                            act.kind === 'confirm'
+                              ? 'bg-[#F5A623] text-[#0E0E10] hover:brightness-110'
+                              : 'border border-[#F5A623]/30 text-[#F5A623] hover:bg-[#F5A623]/15'
+                          }`}
+                        >
+                          {act.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {isAnalyzing && (
+                <div className="text-[11px] font-mono text-[#F5A623] animate-pulse px-2">
+                  AURA is checking schedules &amp; drafting response...
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Sleek Command / Chat Bar */}
+            <div className="w-full space-y-2">
+              <form onSubmit={handleCommandSubmit} className="flex items-center gap-2">
+                {speechState.micSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleLiveVoiceConversation}
+                    title={speechState.liveMode ? 'Stop voice' : 'Speak to AURA'}
+                    className={`p-2.5 rounded-xl border cursor-pointer transition-all shrink-0 ${
+                      speechState.liveMode
+                        ? 'bg-[#F5A623] border-[#F4F1EA]/40 text-[#0E0E10]'
+                        : `${subSurface} text-[#F5A623] hover:border-[#F5A623]/50`
+                    }`}
+                  >
+                    <Mic className={`w-4 h-4 ${speechState.listening ? 'animate-pulse' : ''}`} />
+                  </button>
+                )}
+                <input
+                  type="text"
+                  value={commandInput}
+                  onChange={(e) => setCommandInput(e.target.value)}
+                  placeholder="Talk naturally (e.g., 'Who's free for the cardiac case in Room 4?')..."
+                  className={`flex-1 px-4 py-2.5 rounded-xl border text-xs sm:text-sm outline-none transition-colors ${
+                    isDark
+                      ? 'bg-[#0E0E10]/85 border-[#F5A623]/25 text-[#F4F1EA] placeholder:text-[#D4A373]/45 focus:border-[#F5A623]/70'
+                      : 'bg-white border-amber-900/20 text-stone-900 placeholder:text-stone-400 focus:border-amber-600'
+                  }`}
+                />
+                <button
+                  type="submit"
+                  disabled={isAnalyzing}
+                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#F5A623] to-[#D4A373] hover:brightness-110 text-[#0E0E10] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Send</span>
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-mono">
+                {["Who's free for cardiac?", 'Assign trauma case', 'Inbound EMS?', 'Bed status'].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => void handleUserMessageForAura(chip, { setActiveTab: handleTabRoute, setIsDark: () => {} })}
+                    className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                      isDark
+                        ? 'bg-[#0E0E10]/60 border-[#F5A623]/15 text-[#D4A373] hover:border-[#F5A623]/45 hover:text-[#F4F1EA]'
+                        : 'bg-white/70 border-amber-900/15 text-stone-700 hover:border-amber-600'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -324,72 +467,16 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
             })}
           </div>
         </div>
-
-        {/* Sleek Command / Voice Input Bar */}
-        <div className="mt-6 max-w-2xl mx-auto space-y-2.5">
-          <form onSubmit={handleCommandSubmit} className="flex items-center gap-2">
-            {speechState.micSupported && (
-              <button
-                type="button"
-                onClick={toggleLiveVoiceConversation}
-                title={speechState.liveMode ? 'Stop voice' : 'Speak to AURA'}
-                className={`p-2.5 rounded-xl border cursor-pointer transition-all shrink-0 ${
-                  speechState.liveMode
-                    ? 'bg-[#F5A623] border-[#F4F1EA]/40 text-[#0E0E10]'
-                    : `${subSurface} text-[#F5A623] hover:border-[#F5A623]/50`
-                }`}
-              >
-                <Mic className={`w-4 h-4 ${speechState.listening ? 'animate-pulse' : ''}`} />
-              </button>
-            )}
-            <input
-              type="text"
-              value={commandInput}
-              onChange={(e) => setCommandInput(e.target.value)}
-              placeholder="Ask AURA anything (e.g., 'What is AuraHealth?', 'Open EMS', 'Open Beds')..."
-              className={`flex-1 px-4 py-2.5 rounded-xl border text-xs sm:text-sm outline-none transition-colors ${
-                isDark
-                  ? 'bg-[#0E0E10]/85 border-[#F5A623]/25 text-[#F4F1EA] placeholder:text-[#D4A373]/45 focus:border-[#F5A623]/70'
-                  : 'bg-white border-amber-900/20 text-stone-900 placeholder:text-stone-400 focus:border-amber-600'
-              }`}
-            />
-            <button
-              type="submit"
-              disabled={isAnalyzing}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#F5A623] to-[#D4A373] hover:brightness-110 text-[#0E0E10] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ask</span>
-            </button>
-          </form>
-
-          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-mono">
-            {['What is AURA?', 'What is AuraHealth?', 'Inbound EMS?', 'Open EMS'].map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => void handleUserMessageForAura(chip, { setActiveTab: handleTabRoute, setIsDark: () => {} })}
-                className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
-                  isDark
-                    ? 'bg-[#0E0E10]/60 border-[#F5A623]/15 text-[#D4A373] hover:border-[#F5A623]/45 hover:text-[#F4F1EA]'
-                    : 'bg-white/70 border-amber-900/15 text-stone-700 hover:border-amber-600'
-                }`}
-              >
-                {chip}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
-      {/* INTERACTIVE SECTOR INSPECTOR (Dynamically changes when you click any Orbital Node) */}
+      {/* LIVE ASSIGNMENT FEED, DOCTOR LOAD BARS & AUDIT LOG */}
       <div className={`p-5 sm:p-6 rounded-2xl space-y-4 ${cardClass}`}>
         <div className="flex items-center justify-between border-b border-[#F5A623]/15 pb-3">
           <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#F5A623] font-semibold">
             <span>
               {activeSector === 'ems' && 'Live EMS Corridor Inspector'}
               {activeSector === 'beds' && 'Interactive Bed Matrix (Tap to Toggle)'}
-              {activeSector === 'doctors' && 'On-Shift Specialists (Tap Bell to Page)'}
+              {activeSector === 'doctors' && 'Live Doctor Load & Assignment Feed'}
               {activeSector === 'blood' && 'Blood Bank Reserve'}
             </span>
           </div>
@@ -416,17 +503,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                     <div className={`text-xs truncate ${mutedColor}`}>{u.patientSummary.chiefComplaint} &rarr; {u.requiredResources.destinationBay}</div>
                   </div>
                   <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-[#F5A623]/15 text-[#F5A623] shrink-0">
-                    AURA Staged
+                    AUTO-ASSIGNED
                   </span>
                 </div>
               ))
             ) : (
-              jarvisLogs.slice(0, 2).map((log) => (
-                <div key={log.id} className={`p-3.5 rounded-xl border text-xs ${subSurface}`}>
-                  <div className="font-mono text-[10px] text-[#F5A623] mb-1">{log.category} · {log.time}</div>
-                  <div className={headingColor}>{log.message}</div>
-                </div>
-              ))
+              <div className={`p-3.5 rounded-xl border text-xs ${subSurface} ${mutedColor}`}>
+                EMS corridor clear—no inbound ambulances right now.
+              </div>
             )}
           </div>
         )}
@@ -452,25 +536,92 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         )}
 
         {activeSector === 'doctors' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {initialDoctors.slice(0, 6).map((doc) => (
-              <div key={doc.id} className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${subSurface}`}>
-                <div className="min-w-0">
-                  <div className={`text-xs font-bold truncate ${headingColor}`}>{doc.name}</div>
-                  <div className={`text-[11px] truncate ${mutedColor}`}>{doc.specialty}</div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {doctors.slice(0, 6).map((doc) => {
+                const loadPct = Math.round((doc.currentPatientIds.length / doc.maxPatientLoad) * 100);
+                return (
+                  <div key={doc.id} className={`p-3.5 rounded-xl border space-y-2 ${subSurface}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className={`text-xs font-bold truncate ${headingColor}`}>{doc.name}</div>
+                        <div className={`text-[10px] truncate ${mutedColor}`}>{doc.specialty}</div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          speakAsAura(`Paging ${doc.name} on ${doc.pager}.`, { interrupt: true });
+                          showToast(`AURA paged ${doc.name} (${doc.pager}).`);
+                        }}
+                        className="p-1.5 rounded-lg border border-[#F5A623]/30 text-[#F5A623] hover:bg-[#F5A623]/15 cursor-pointer shrink-0"
+                        title={`Page ${doc.name}`}
+                      >
+                        <Bell className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono">
+                        <span className={mutedColor}>{doc.status}</span>
+                        <span className="text-[#F5A623]">{doc.currentPatientIds.length}/{doc.maxPatientLoad}</span>
+                      </div>
+                      <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
+                        <div
+                          className="bg-gradient-to-r from-[#F5A623] to-[#D4A373] h-full rounded-full transition-all"
+                          style={{ width: `${Math.min(loadPct, 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Collapsible Assignment Audit Log */}
+            <div className={`rounded-xl border ${subSurface}`}>
+              <button
+                type="button"
+                onClick={() => setAuditExpanded((v) => !v)}
+                className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-mono cursor-pointer"
+              >
+                <span className="text-[#F5A623] font-semibold">
+                  Assignment Audit Log ({auditLog.length})
+                </span>
+                {auditExpanded ? <ChevronUp className="w-4 h-4 text-[#D4A373]" /> : <ChevronDown className="w-4 h-4 text-[#D4A373]" />}
+              </button>
+              {auditExpanded && (
+                <div className="px-4 pb-3 space-y-2 border-t border-[#F5A623]/15 pt-2.5 max-h-48 overflow-y-auto">
+                  {auditLog.slice(0, 6).map((entry) => (
+                    <div key={entry.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono py-1 border-b border-white/5 last:border-0">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[#F5A623] mr-2">[{entry.time}]</span>
+                        <span className={entry.undone ? 'line-through opacity-50' : headingColor}>
+                          {entry.doctorName} &rarr; {entry.caseLabel}
+                        </span>
+                        <span className={`ml-2 text-[10px] ${mutedColor}`}>({entry.trigger})</span>
+                        <div className={`text-[10px] ${mutedColor} truncate`}>{entry.rationale}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2 py-0.5 rounded-full text-[9px] bg-[#F5A623]/15 text-[#F5A623]">
+                          {entry.undone ? 'UNDONE' : entry.status}
+                        </span>
+                        {!entry.undone && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              undoAssignment(entry.id);
+                              showToast(`Undid ${entry.doctorName} assignment.`);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#F5A623]/30 text-[#D4A373] hover:text-[#F5A623] cursor-pointer text-[10px]"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            Undo
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <button
-                  onClick={() => {
-                    speakAsAura(`Paging ${doc.name} on ${doc.pager}.`, { interrupt: true });
-                    showToast(`AURA paged ${doc.name} (${doc.pager}).`);
-                  }}
-                  className="p-2 rounded-lg border border-[#F5A623]/30 text-[#F5A623] hover:bg-[#F5A623]/15 cursor-pointer shrink-0"
-                  title={`Page ${doc.name}`}
-                >
-                  <Bell className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+              )}
+            </div>
           </div>
         )}
 
