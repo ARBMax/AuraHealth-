@@ -1,8 +1,15 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { initialPatients, initialBeds, initialBloodInventory } from '../data/mockDiagnosticData';
 import { initialSpecializedEquipment } from '../data/mockDoctorData';
 import { loadAmbulanceDispatches } from '../utils/ambulanceStorage';
 import { autoOptimizeResourcesWithJarvis } from '../utils/jarvisEngine';
+import {
+  adjustLiveBloodUnits,
+  loadLiveBeds,
+  loadLiveBlood,
+  saveLiveBeds,
+  toggleLiveBedStatus,
+} from '../utils/resourceStore';
 import { speakAsAura } from '../utils/auraVoice';
 import { PatientRecord, BedUnit, BloodInventoryItem, SpecializedEquipment } from '../types/aura';
 import { Activity, GitCommit, Sliders, Users, AlertCircle, ShieldAlert, HeartPulse, BedDouble, Droplet, ArrowRight, RefreshCw, CheckCircle, Wrench, Battery, Zap, CheckCircle2 } from 'lucide-react';
@@ -74,60 +81,52 @@ export const PatientOperationsView: React.FC<PatientOperationsViewProps> = ({
     return 5;
   }, [combinedAiScore, calculatedNEWS2, blastOverride]);
 
-  // Beds, Blood bank, and Equipment state — autonomously initialized & optimized by JARVIS
+  // Beds, Blood bank, and Equipment state — shared & live-synced with AURA HUD
   const [initialAuto] = useState(() =>
     autoOptimizeResourcesWithJarvis(initialBeds, initialBloodInventory, initialSpecializedEquipment, loadAmbulanceDispatches())
   );
-  const [beds, setBeds] = useState<BedUnit[]>(initialAuto.nextBeds);
-  const [bloodInventory, setBloodInventory] = useState<BloodInventoryItem[]>(initialAuto.nextBlood);
+  const [beds, setBeds] = useState<BedUnit[]>(() => loadLiveBeds());
+  const [bloodInventory, setBloodInventory] = useState<BloodInventoryItem[]>(() => loadLiveBlood());
   const [equipmentList, setEquipmentList] = useState<SpecializedEquipment[]>(initialAuto.nextEquipment);
   const [resourceCategory, setResourceCategory] = useState<'beds' | 'blood' | 'equipment'>('beds');
   const [allocationNotice, setAllocationNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    const syncResources = () => {
+      setBeds(loadLiveBeds());
+      setBloodInventory(loadLiveBlood());
+    };
+    window.addEventListener('aura_resources_update', syncResources);
+    return () => window.removeEventListener('aura_resources_update', syncResources);
+  }, []);
+
   // Run MILP Bed Allocation Solver
   const handleRunBedSolver = () => {
-    setBeds(prev => prev.map(b => {
+    const updated = loadLiveBeds().map(b => {
       if (b.id === 'ISO-02' && b.status === 'Available') {
-        return { ...b, status: 'Occupied', patientName: 'Auto-Assigned: PAT-105 (Airborne Isolation)', patientId: 'PAT-105' };
+        return { ...b, status: 'Occupied' as BedUnit['status'], patientName: 'Auto-Assigned: PAT-105 (Airborne Isolation)', patientId: 'PAT-105' };
       }
       if (b.id === 'ICU-03' && b.status === 'Available') {
-        return { ...b, status: 'Occupied', patientName: 'Auto-Assigned: PAT-High-Blast', patientId: 'PAT-AUTO' };
+        return { ...b, status: 'Occupied' as BedUnit['status'], patientName: 'Auto-Assigned: PAT-High-Blast', patientId: 'PAT-AUTO' };
       }
       return b;
-    }));
+    });
+    saveLiveBeds(updated);
+    setBeds(updated);
     setAllocationNotice("MILP solver executed in 142ms: 2 high-risk patients placed into Negative-Pressure Isolation and ICU.");
     setTimeout(() => setAllocationNotice(null), 4000);
   };
 
   // Toggle Bed Status interactively
   const handleToggleBedStatus = (bedId: string) => {
-    setBeds(prev => prev.map(b => {
-      if (b.id !== bedId) return b;
-      const nextOccupied = b.status === 'Available';
-      return {
-        ...b,
-        status: nextOccupied ? 'Occupied' : 'Available',
-        patientName: nextOccupied ? 'Manual Assignment (Walk-in / EMS)' : undefined,
-        patientId: nextOccupied ? `PAT-${bedId}` : undefined,
-      };
-    }));
+    setBeds(toggleLiveBedStatus(bedId, 'Manual Assignment (Walk-in / EMS)'));
     setAllocationNotice(`Updated bed ${bedId} availability status.`);
     setTimeout(() => setAllocationNotice(null), 2500);
   };
 
   // Run Blood Product Request or Restock
   const handleReserveBlood = (type: string, delta: number) => {
-    setBloodInventory(prev => prev.map(item => {
-      if (item.bloodType === type) {
-        const newPrbc = Math.max(0, item.prbcUnits - delta);
-        return {
-          ...item,
-          prbcUnits: newPrbc,
-          status: newPrbc < item.minThreshold ? 'Critical Shortage' : 'Adequate'
-        };
-      }
-      return item;
-    }));
+    setBloodInventory(adjustLiveBloodUnits(type, -delta));
     const msg =
       delta > 0
         ? `Crossmatched and reserved ${delta} units of ${type} blood for bedside dispatch.`

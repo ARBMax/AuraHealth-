@@ -1,9 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { initialBeds, initialBloodInventory, initialPatients } from '../data/mockDiagnosticData';
+import { initialPatients } from '../data/mockDiagnosticData';
+import {
+  adjustLiveBloodUnits,
+  loadLiveBeds,
+  loadLiveBlood,
+  toggleLiveBedStatus,
+} from '../utils/resourceStore';
 import { loadAmbulanceDispatches, fetchRemoteAmbulances, saveAmbulanceDispatches } from '../utils/ambulanceStorage';
 import {
   autoHandleDispatchesWithJarvis,
-  autoOptimizeResourcesWithJarvis,
 } from '../utils/jarvisEngine';
 import {
   AssignmentAuditEntry,
@@ -67,11 +72,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   );
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
-  const [{ nextBeds: initialAutoBeds, nextBlood: initialAutoBlood }] = useState(() =>
-    autoOptimizeResourcesWithJarvis(initialBeds, initialBloodInventory, [], loadAmbulanceDispatches())
-  );
-  const [beds, setBeds] = useState(initialAutoBeds);
-  const [blood, setBlood] = useState(initialAutoBlood);
+  const [beds, setBeds] = useState(() => loadLiveBeds());
+  const [blood, setBlood] = useState(() => loadLiveBlood());
 
   useEffect(() => {
     const processFleet = (incoming: AmbulanceDispatch[]) => {
@@ -99,6 +101,10 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     const onDocs = () => setDoctors(loadLiveDoctors());
     const onAudit = () => setAuditLog(loadAssignmentAudit());
     const onMode = () => setMode(getAssignmentMode());
+    const onResources = () => {
+      setBeds(loadLiveBeds());
+      setBlood(loadLiveBlood());
+    };
 
     window.addEventListener('aura_ambulance_sync', onSync);
     window.addEventListener('aura_voice_state', onVoice);
@@ -106,6 +112,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     window.addEventListener('aura_doctors_update', onDocs);
     window.addEventListener('aura_audit_update', onAudit);
     window.addEventListener('aura_assignment_mode', onMode);
+    window.addEventListener('aura_resources_update', onResources);
     return () => {
       window.clearInterval(pollId);
       window.clearInterval(timeInterval);
@@ -115,6 +122,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       window.removeEventListener('aura_doctors_update', onDocs);
       window.removeEventListener('aura_audit_update', onAudit);
       window.removeEventListener('aura_assignment_mode', onMode);
+      window.removeEventListener('aura_resources_update', onResources);
     };
   }, []);
 
@@ -156,30 +164,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   };
 
   const handleToggleBed = (bedId: string) => {
-    setBeds((prev) =>
-      prev.map((b) =>
-        b.id === bedId
-          ? {
-              ...b,
-              status: b.status === 'Available' ? 'Occupied' : 'Available',
-              patientName: b.status === 'Available' ? 'Manual Override' : undefined,
-            }
-          : b
-      )
-    );
-    showToast(`Bed ${bedId} status toggled.`);
+    setBeds(toggleLiveBedStatus(bedId, 'Manual Override'));
+    showToast(`Bed ${bedId} status updated & synced.`);
   };
 
   const handleRestockOminus = () => {
-    setBlood((prev) =>
-      prev.map((item) =>
-        item.bloodType === 'O-'
-          ? { ...item, prbcUnits: item.prbcUnits + 2, status: 'Adequate' }
-          : item
-      )
-    );
+    setBlood(adjustLiveBloodUnits('O-', 2));
     speakAsAura('Added 2 units of O negative blood to reserve.', { interrupt: true });
-    showToast('O-Negative reserve +2 units.');
+    showToast('O-Negative reserve +2 units & synced.');
   };
 
   const latestMsg = chatHistory[chatHistory.length - 1];
