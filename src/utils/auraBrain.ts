@@ -193,12 +193,16 @@ export const handleUserMessageForAura = async (rawInput: string, actions: AuraAp
     }
   }
 
-  // 5. Try Gemini /api/aura if configured; otherwise fast local clinical response
+  // 5. Try Gemini /api/aura with multi-turn conversation history; otherwise fast local clinical response
   try {
+    const history = loadAuraChat().slice(-6).map((m) => ({
+      sender: m.sender,
+      text: m.text,
+    }));
     const res = await fetch('/api/aura', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: input, context: ctx.summaryText }),
+      body: JSON.stringify({ prompt: input, context: ctx.summaryText, history }),
     });
     if (res.ok) {
       const data = await res.json();

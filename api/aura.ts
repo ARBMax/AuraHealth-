@@ -11,6 +11,11 @@ interface VercelResponse extends ServerResponse {
   end: (cb?: () => void) => this;
 }
 
+interface HistoryTurn {
+  sender: 'aura' | 'user';
+  text: string;
+}
+
 const parseBody = async (req: VercelRequest): Promise<Record<string, unknown>> => {
   if (req.body && typeof req.body === 'object') return req.body as Record<string, unknown>;
   if (typeof req.body === 'string') return JSON.parse(req.body) as Record<string, unknown>;
@@ -50,23 +55,32 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const body = await parseBody(req);
     const prompt = typeof body.prompt === 'string' ? body.prompt : '';
     const context = typeof body.context === 'string' ? body.context : '';
+    const history = Array.isArray(body.history) ? (body.history as HistoryTurn[]) : [];
 
     if (!prompt.trim()) {
       res.status(400).json({ error: 'Missing prompt' });
       return;
     }
 
+    const recentDialogue = history
+      .slice(-6)
+      .map((m) => `${m.sender === 'aura' ? 'AURA' : 'Operator'}: ${m.text}`)
+      .join('\n');
+
     const ai = new GoogleGenAI({ apiKey });
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash',
-      contents: `You are AURA (Autonomous Unified Response & Allocation), the autonomous AI operations core built into AuraHealth.
-About AuraHealth: AuraHealth is an autonomous hospital operations and pre-hospital EMS coordination platform that connects live ambulance dispatches with emergency trauma bays, ICU and negative-pressure isolation bed management, blood bank reserves, and specialist doctor allocation.
-About AURA: You continuously monitor incoming EMS ambulances, auto-mobilize receiving bays, balance beds and blood reserves, match doctors to patients, and speak with hospital operators in real time across all tabs.
+      contents: `You are AURA (Autonomous Unified Response & Allocation), the intelligent AI operating system core inside AuraHealth.
+About AuraHealth: AuraHealth is an autonomous hospital operations and pre-hospital EMS coordination OS that connects live incoming ambulance dispatches with emergency trauma bays, ICU and negative-pressure isolation bed management, blood bank reserves, and specialist doctor allocation.
+About AURA: You continuously monitor incoming EMS ambulances, auto-mobilize receiving bays, balance beds and blood reserves, match doctors to patients, and speak with operators in real time.
 
-Keep responses concise (1 to 3 crisp spoken sentences), natural for text-to-speech (no markdown, bullet points, or asterisks), and grounded in this live hospital state:
+Capabilities:
+- You can answer ANY question—whether about hospital operations, clinical/medical concepts, triage priorities, math, science, coding, or general knowledge.
+- Be intelligent, direct, and helpful. Keep spoken responses concise (1 to 3 crisp sentences) and natural for text-to-speech (no markdown, no bullet points, no asterisks).
+- When the question relates to the hospital, ground your answer in this live hospital telemetry:
 ${context}
 
-Operator said: "${prompt}"`,
+${recentDialogue ? `Recent conversation:\n${recentDialogue}\n` : ''}Operator: "${prompt}"`,
     });
 
     const text = response.text?.trim();
