@@ -163,7 +163,9 @@ const buildLiveStateString = () => {
   );
   const openBeds = nextBeds.filter((b) => b.status === 'Available').length;
   const inbound = fleet.filter((u) => u.status === 'Inbound to Hospital');
-  const oMinus = nextBlood.find((b) => b.bloodType === 'O-')?.prbcUnits ?? 0;
+  const bloodSummary = nextBlood
+    .map((b) => `${b.bloodType}: ${b.prbcUnits} PRBC, ${b.plateletUnits} platelets, ${b.ffpUnits} FFP (${b.status})`)
+    .join(' | ');
 
   return [
     `Mode: ${getAssignmentMode()}`,
@@ -172,7 +174,7 @@ const buildLiveStateString = () => {
     `lastAuditId: ${lastAuditId || 'none'}`,
     `Active Patients: ${initialPatients.length + inbound.length} (${initialPatients.length} in-ED, ${inbound.length} inbound EMS)`,
     `Open Beds: ${openBeds}/${nextBeds.length}`,
-    `O- Blood: ${oMinus} units`,
+    `Blood Bank Inventory: ${bloodSummary}`,
     `Doctors: ${doctors.map((d) => `${d.id} ${d.name} (${d.specialty}, ${d.status}, ${d.currentPatientIds.length}/${d.maxPatientLoad})`).join(' | ')}`,
     `Inbound Ambulances: ${inbound.length > 0 ? inbound.map((u) => `${u.callSign} ETA ${u.etaMins}m (${u.patientSummary.chiefComplaint})`).join(' | ') : 'None'}`,
   ].join('\n');
@@ -203,9 +205,22 @@ const executeToolCall = (
   if (name === 'getQueue') {
     const fleet = loadAmbulanceDispatches();
     const inbound = fleet.filter((u) => u.status === 'Inbound to Hospital');
+    const { nextBlood } = autoOptimizeResourcesWithJarvis(
+      initialBeds,
+      initialBloodInventory,
+      initialSpecializedEquipment,
+      fleet
+    );
     return {
       result: {
         activePatients: initialPatients.length + inbound.length,
+        bloodBank: nextBlood.map((b) => ({
+          bloodType: b.bloodType,
+          prbcUnits: b.prbcUnits,
+          plateletUnits: b.plateletUnits,
+          ffpUnits: b.ffpUnits,
+          status: b.status,
+        })),
         inboundAmbulances: inbound.map((u) => ({
           callSign: u.callSign,
           etaMins: u.etaMins,
