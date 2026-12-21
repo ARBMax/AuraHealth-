@@ -63,12 +63,18 @@ export const loadLiveDoctors = (): Doctor[] => {
         return freshBase.map((base) => {
           const saved = parsed.find((d: Doctor) => d.id === base.id);
           if (!saved) return base;
+          const savedIds = Array.isArray(saved.currentPatientIds)
+            ? saved.currentPatientIds
+            : base.currentPatientIds;
+          // Self-heal stuck 'Assigned / In Bay' status when doctor still has capacity
+          const healedStatus =
+            saved.status === 'Assigned / In Bay' && savedIds.length < base.maxPatientLoad
+              ? 'Available'
+              : (saved.status ?? base.status);
           return {
             ...base,
-            status: saved.status ?? base.status,
-            currentPatientIds: Array.isArray(saved.currentPatientIds)
-              ? saved.currentPatientIds
-              : base.currentPatientIds,
+            status: healedStatus,
+            currentPatientIds: savedIds,
             assignedInboundUnitId: saved.assignedInboundUnitId ?? base.assignedInboundUnitId,
           };
         });
@@ -179,7 +185,8 @@ export const rankDoctorsForCase = (
     const currentLoad = doc.currentPatientIds.length;
     const maxLoad = doc.maxPatientLoad;
     const hasCapacity = currentLoad < maxLoad;
-    const isAvailable = doc.status === 'Available' && hasCapacity;
+    const isAvailable =
+      (doc.status === 'Available' || doc.status === 'Assigned / In Bay') && hasCapacity;
 
     // 1. Specialty match (highest weight)
     const specialtyMatch = targetSpecialty ? doc.specialty === targetSpecialty : false;
