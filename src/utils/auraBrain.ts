@@ -3,6 +3,7 @@ import { initialBeds, initialBloodInventory, initialPatients } from '../data/moc
 import { initialSpecializedEquipment } from '../data/mockDoctorData';
 import { loadAmbulanceDispatches } from './ambulanceStorage';
 import { autoOptimizeResourcesWithJarvis, pushJarvisLog } from './jarvisEngine';
+import { loadLiveBeds, loadLiveBlood } from './resourceStore';
 import { speakAsAura } from './auraVoice';
 import {
   executeDoctorAssignment,
@@ -193,17 +194,16 @@ export const handleInlineAction = (action: AuraInlineAction) => {
 const buildLiveStateString = () => {
   const fleet: AmbulanceDispatch[] = loadAmbulanceDispatches();
   const doctors = loadLiveDoctors();
-  const { nextBeds, nextBlood } = autoOptimizeResourcesWithJarvis(
-    initialBeds,
-    initialBloodInventory,
-    initialSpecializedEquipment,
-    fleet
-  );
+  const nextBeds = loadLiveBeds();
+  const nextBlood = loadLiveBlood();
   const openBeds = nextBeds.filter((b) => b.status === 'Available').length;
   const inbound = fleet.filter((u) => u.status === 'Inbound to Hospital');
   const bloodSummary = nextBlood
     .map((b) => `${b.bloodType}: ${b.prbcUnits} PRBC, ${b.plateletUnits} platelets, ${b.ffpUnits} FFP (${b.status})`)
     .join(' | ');
+  const bedSummary = nextBeds
+    .map((b) => `${b.id}:${b.status}${b.patientName ? `(${b.patientName})` : ''}`)
+    .join(', ');
 
   return [
     `Mode: ${getAssignmentMode()}`,
@@ -212,8 +212,9 @@ const buildLiveStateString = () => {
     `lastAuditId: ${lastAuditId || 'none'}`,
     `Active Patients: ${initialPatients.length + inbound.length} (${initialPatients.length} in-ED, ${inbound.length} inbound EMS)`,
     `Open Beds: ${openBeds}/${nextBeds.length}`,
+    `Beds: ${bedSummary}`,
     `Blood Bank Inventory: ${bloodSummary}`,
-    `Doctors: ${doctors.map((d) => `${d.id} ${d.name} (${d.specialty}, ${d.status}, ${d.currentPatientIds.length}/${d.maxPatientLoad})`).join(' | ')}`,
+    `Doctors: ${doctors.map((d) => `${d.id} ${d.name}${d.badgeNumber ? ` [#${d.badgeNumber}]` : ''} (${d.specialty}, ${d.status}, ${d.currentPatientIds.length}/${d.maxPatientLoad})`).join(' | ')}`,
     `Inbound Ambulances: ${inbound.length > 0 ? inbound.map((u) => `${u.callSign} ETA ${u.etaMins}m (${u.patientSummary.chiefComplaint})`).join(' | ') : 'None'}`,
   ].join('\n');
 };
@@ -276,7 +277,14 @@ const executeToolCall = (
     const mode = getAssignmentMode();
 
     const doctors = loadLiveDoctors();
-    const doc = doctors.find((d) => d.id === doctorId);
+    const rawKey = doctorId.trim().toLowerCase();
+    const doc = doctors.find(
+      (d) =>
+        d.id.toLowerCase() === rawKey ||
+        d.name.toLowerCase() === rawKey ||
+        d.name.toLowerCase().includes(rawKey) ||
+        (d.badgeNumber && d.badgeNumber === doctorId.trim())
+    );
     if (!doc) {
       return { result: { ok: false, error: `Doctor ${doctorId} not found.` } };
     }
