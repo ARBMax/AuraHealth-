@@ -47,7 +47,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    res.status(200).json({ fallback: true });
+    res.status(200).json({ fallback: true, reason: 'missing_key' });
     return;
   }
 
@@ -92,6 +92,6 @@ ${recentDialogue ? `Recent conversation:\n${recentDialogue}\n` : ''}Operator: "$
     res.status(200).json({ reply: text });
   } catch (err) {
     console.error('Error in /api/aura:', err);
-    res.status(200).json({ fallback: true });
+    res.status(200).json({ fallback: true, reason: 'api_error' });
   }
 }
