@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type AuraOrbState = 'idle' | 'listening' | 'analyzing' | 'responding' | 'waiting';
+export type AuraOrbState = 'idle' | 'listening' | 'analyzing' | 'responding' | 'waiting' | 'error';
 
 interface AuraCoreOrbProps {
   state: AuraOrbState;
@@ -27,7 +27,9 @@ export const AuraCoreOrb: React.FC<AuraCoreOrbProps> = ({
           ? 'SPEAKING'
           : state === 'waiting'
             ? 'AWAITING CONFIRMATION'
-            : 'CO-PILOT READY';
+            : state === 'error'
+              ? 'SYSTEM ERROR'
+              : 'CO-PILOT READY';
 
   const isSpeaking = state === 'responding';
   const isListening = state === 'listening';

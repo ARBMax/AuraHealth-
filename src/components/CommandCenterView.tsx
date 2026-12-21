@@ -60,6 +60,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const [activeSector, setActiveSector] = useState<SectorKey>('doctors');
   const [commandInput, setCommandInput] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const isSendingRef = useRef(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -135,7 +136,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const handleCommandSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = commandInput.trim();
-    if (!q || isAnalyzing) return;
+    if (!q || isSendingRef.current) return;
+    isSendingRef.current = true;
     setCommandInput('');
     setIsAnalyzing(true);
     try {
@@ -144,6 +146,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         setIsDark: () => {},
       });
     } finally {
+      isSendingRef.current = false;
       setIsAnalyzing(false);
     }
   };
@@ -175,6 +178,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     showToast('O-Negative reserve +2 units.');
   };
 
+  const latestMsg = chatHistory[chatHistory.length - 1];
   const latestAuraMsg = [...chatHistory].reverse().find((m) => m.sender === 'aura');
 
   const orbState: AuraOrbState =
@@ -184,9 +188,11 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         ? 'analyzing'
         : speechState.speaking
           ? 'responding'
-          : latestAuraMsg?.awaitingReply
-            ? 'waiting'
-            : 'idle';
+          : latestMsg?.sender === 'error'
+            ? 'error'
+            : latestAuraMsg?.awaitingReply
+              ? 'waiting'
+              : 'idle';
 
   const totalBeds = beds.length;
   const openBeds = beds.filter((b) => b.status === 'Available').length;
@@ -340,18 +346,20 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                 <div
                   key={msg.id}
                   className={`p-2.5 rounded-xl text-xs leading-relaxed ${
-                    msg.sender === 'aura'
-                      ? isDark
-                        ? 'bg-[#141418] border border-[#F5A623]/20 text-[#F4F1EA]'
-                        : 'bg-white border border-amber-900/15 text-stone-900'
-                      : isDark
-                        ? 'bg-[#F5A623]/12 border border-[#F5A623]/25 text-[#F4F1EA] ml-8'
-                        : 'bg-amber-50 border border-amber-200 text-stone-900 ml-8'
+                    msg.sender === 'error'
+                      ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
+                      : msg.sender === 'aura'
+                        ? isDark
+                          ? 'bg-[#141418] border border-[#F5A623]/20 text-[#F4F1EA]'
+                          : 'bg-white border border-amber-900/15 text-stone-900'
+                        : isDark
+                          ? 'bg-[#F5A623]/12 border border-[#F5A623]/25 text-[#F4F1EA] ml-8'
+                          : 'bg-amber-50 border border-amber-200 text-stone-900 ml-8'
                   }`}
                 >
                   <div className="flex items-center justify-between text-[10px] font-mono mb-1">
-                    <span className={msg.sender === 'aura' ? 'text-[#F5A623] font-bold' : mutedColor}>
-                      {msg.sender === 'aura' ? 'AURA' : 'YOU'}
+                    <span className={msg.sender === 'error' ? 'text-rose-400 font-bold' : msg.sender === 'aura' ? 'text-[#F5A623] font-bold' : mutedColor}>
+                      {msg.sender === 'error' ? 'ERROR' : msg.sender === 'aura' ? 'AURA' : 'YOU'}
                     </span>
                     <span className="opacity-50">{msg.time}</span>
                   </div>
