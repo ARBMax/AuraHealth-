@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { initialBeds, initialBloodInventory } from '../data/mockDiagnosticData';
+import { initialBeds, initialBloodInventory, initialPatients } from '../data/mockDiagnosticData';
 import { loadAmbulanceDispatches, fetchRemoteAmbulances, saveAmbulanceDispatches } from '../utils/ambulanceStorage';
 import { initialDoctors } from '../data/mockDoctorData';
 import {
@@ -166,6 +166,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const openBeds = beds.filter((b) => b.status === 'Available').length;
   const totalOminus = blood.find((b) => b.bloodType === 'O-')?.prbcUnits || 0;
   const inboundUnits = fleet.filter((u) => u.status === 'Inbound to Hospital');
+  const activePatientsCount = initialPatients.length + inboundUnits.length;
   const availableDocs = initialDoctors.filter((d) => d.status === 'Available').length;
   const closestAmbulance = inboundUnits[0] || fleet[0];
   const latestAuraMsg = [...chatHistory].reverse().find((m) => m.sender === 'aura');
@@ -244,6 +245,8 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
               <Clock className="w-3 h-3 text-[#F5A623]" />
               {currentTime}
             </span>
+            <span>·</span>
+            <span className="text-[#F4F1EA] font-semibold">{activePatientsCount} Active Patients</span>
             <span>·</span>
             <span>Throughput 94.8% (+12.4%)</span>
           </div>

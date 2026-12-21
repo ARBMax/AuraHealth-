@@ -1,5 +1,5 @@
 import { ActiveTab, AmbulanceDispatch } from '../types/aura';
-import { initialBeds, initialBloodInventory } from '../data/mockDiagnosticData';
+import { initialBeds, initialBloodInventory, initialPatients } from '../data/mockDiagnosticData';
 import { initialDoctors, initialSpecializedEquipment } from '../data/mockDoctorData';
 import { loadAmbulanceDispatches } from './ambulanceStorage';
 import { autoOptimizeResourcesWithJarvis, loadJarvisLogs, pushJarvisLog } from './jarvisEngine';
@@ -81,6 +81,7 @@ const buildLiveHospitalContext = () => {
     availableDocs,
     logs,
     summaryText: [
+      `Active Patients: ${initialPatients.length + inbound.length} (${initialPatients.length} admitted/in-ED + ${inbound.length} inbound via EMS).`,
       `Beds: ${openBeds} of ${nextBeds.length} open (ICU & Isolation auto-allocated).`,
       `Inbound Ambulances (${inbound.length}): ${
         inbound.length > 0
