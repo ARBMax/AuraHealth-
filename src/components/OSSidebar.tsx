@@ -6,7 +6,6 @@ import {
   BedDouble,
   Stethoscope,
   Cpu,
-  FileText,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
@@ -54,12 +53,6 @@ const OS_MODULES: {
     label: 'AURA Console',
     subtitle: 'Voice & Transcript',
     icon: <Cpu className="w-4 h-4 shrink-0" />,
-  },
-  {
-    id: 'specs',
-    label: 'System Specs',
-    subtitle: 'OS Architecture',
-    icon: <FileText className="w-4 h-4 shrink-0" />,
   },
 ];
 

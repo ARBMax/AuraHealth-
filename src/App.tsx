@@ -179,9 +179,6 @@ export default function App() {
           />
         )}
 
-          {activeTab === 'specs' && (
-            <SystemArchitectureView isDark={isDark} />
-          )}
           </div>
         </main>
       </div>
