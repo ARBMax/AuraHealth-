@@ -3,6 +3,7 @@ import { Doctor } from '../types/aura';
 export const initialDoctors: Doctor[] = [
   {
     id: "DOC-01",
+    badgeNumber: "800",
     name: "Dr. Elena Rostova",
     title: "MD, FACS",
     specialty: "Trauma Surgery",
@@ -18,6 +19,7 @@ export const initialDoctors: Doctor[] = [
   },
   {
     id: "DOC-02",
+    badgeNumber: "801",
     name: "Dr. Marcus Vance",
     title: "MD, FACEP",
     specialty: "Emergency Medicine",

@@ -236,6 +236,26 @@ export const executeDoctorAssignment = (params: {
 
   const currentAudit = loadAssignmentAudit();
   saveAssignmentAudit([entry, ...currentAudit]);
+
+  // Sync to /api/doctor-assignments for AuraHealth-doctor app (e.g., Badge #800 / #801)
+  if (target.badgeNumber) {
+    void fetch('/api/doctor-assignments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: entry.id,
+        badgeNumber: target.badgeNumber,
+        doctorId: target.id,
+        doctorName: target.name,
+        specialty: target.specialty,
+        patientId: caseToken,
+        caseLabel: entry.caseLabel,
+        urgency: entry.urgency,
+        rationale: entry.rationale,
+      }),
+    }).catch(() => {});
+  }
+
   return entry;
 };
 
@@ -258,5 +278,10 @@ export const undoAssignment = (auditId: string): AssignmentAuditEntry | null => 
 
   const updatedAudit = audit.map((a) => (a.id === auditId ? { ...a, undone: true } : a));
   saveAssignmentAudit(updatedAudit);
+
+  void fetch(`/api/doctor-assignments?id=${encodeURIComponent(auditId)}`, {
+    method: 'DELETE',
+  }).catch(() => {});
+
   return targetEntry;
 };

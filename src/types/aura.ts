@@ -2,6 +2,7 @@ export type ActiveTab = 'command_center' | 'ambulances' | 'doctors' | 'resources
 
 export interface Doctor {
   id: string;
+  badgeNumber?: string;
   name: string;
   title: string;
   specialty: 'Trauma Surgery' | 'Emergency Medicine' | 'Critical Care Medicine' | 'Interventional Cardiology' | 'Hematology / Oncology' | 'Neurosurgery' | 'Pulmonology / Infection Control';

@@ -113,6 +113,26 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
 
     setNotification(`Patient ${patientId} assigned to ${doc.name}.`);
     setTimeout(() => setNotification(null), 3000);
+
+    if (doc.badgeNumber) {
+      const pat = patients.find(p => p.id === patientId);
+      void fetch('/api/doctor-assignments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: `ASN-${patientId}-${doc.id}`,
+          badgeNumber: doc.badgeNumber,
+          doctorId: doc.id,
+          doctorName: doc.name,
+          specialty: doc.specialty,
+          patientId,
+          patientName: pat ? `${pat.mrn} (${pat.gender}, ${pat.age}y)` : patientId,
+          caseLabel: pat ? `${pat.mrn} · ${pat.presentingComplaint}` : patientId,
+          urgency: pat?.triageLevel === 1 ? 'Critical' : 'Urgent',
+          rationale: `Assigned in Doctor Allocation by operator.`,
+        }),
+      }).catch(() => {});
+    }
   };
 
   // Unassign patient
@@ -367,6 +387,11 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
                             {doctor.name}
                           </span>
                           <span className="text-xs text-slate-400">{doctor.title}</span>
+                          {doctor.badgeNumber && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-[#F5A623]/15 text-[#F5A623] border border-[#F5A623]/30">
+                              Badge #{doctor.badgeNumber}
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-teal-600 dark:text-teal-400 font-medium mt-0.5">
                           {doctor.specialty}
