@@ -36,6 +36,7 @@ export interface AuraChatMessage {
 export interface AuraAppActions {
   setActiveTab: (tab: ActiveTab) => void;
   setIsDark: (dark: boolean) => void;
+  onFirstChunk?: () => void;
 }
 
 const CHAT_KEY = 'aura_chat_history_v1';
@@ -68,11 +69,12 @@ export const appendAuraChat = (
   sender: 'aura' | 'user' | 'error',
   text: string,
   extra?: { actions?: AuraInlineAction[]; awaitingReply?: boolean }
-) => {
+): string => {
   try {
     const current = loadAuraChat();
+    const id = `${sender}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const entry: AuraChatMessage = {
-      id: `${sender}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      id,
       sender,
       text,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -80,6 +82,31 @@ export const appendAuraChat = (
       ...(extra?.awaitingReply ? { awaitingReply: extra.awaitingReply } : {}),
     };
     const updated = [...current, entry].slice(-30);
+    localStorage.setItem(CHAT_KEY, JSON.stringify(updated));
+    window.dispatchEvent(new Event('aura_chat_update'));
+    return id;
+  } catch {
+    return '';
+  }
+};
+
+const updateAuraChatMessage = (
+  id: string,
+  text: string,
+  extra?: { actions?: AuraInlineAction[]; awaitingReply?: boolean }
+) => {
+  try {
+    const current = loadAuraChat();
+    const updated = current.map((m) =>
+      m.id === id
+        ? {
+            ...m,
+            text,
+            ...(extra?.actions ? { actions: extra.actions } : {}),
+            ...(extra?.awaitingReply !== undefined ? { awaitingReply: extra.awaitingReply } : {}),
+          }
+        : m
+    );
     localStorage.setItem(CHAT_KEY, JSON.stringify(updated));
     window.dispatchEvent(new Event('aura_chat_update'));
   } catch {
@@ -319,6 +346,59 @@ const executeToolCall = (
   return { result: { ok: false, error: `Unknown tool: ${name}` } };
 };
 
+const readAuraStream = async (
+  res: Response,
+  onChunk: (partialText: string) => void
+): Promise<{ reply: string; toolCalls: { name: string; args: Record<string, unknown> }[]; error?: string }> => {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream') || !res.body) {
+    const data = await res.json();
+    return {
+      reply: data?.reply || '',
+      toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
+      error: data?.error,
+    };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullReply = '';
+  let toolCalls: { name: string; args: Record<string, unknown> }[] = [];
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n\n');
+    buffer = lines.pop() || '';
+
+    for (const block of lines) {
+      const dataLine = block
+        .split('\n')
+        .find((l) => l.startsWith('data: '));
+      if (!dataLine) continue;
+      try {
+        const parsed = JSON.parse(dataLine.slice(6));
+        if (typeof parsed.chunk === 'string') {
+          fullReply += parsed.chunk;
+          onChunk(fullReply);
+        }
+        if (Array.isArray(parsed.toolCalls)) {
+          toolCalls = parsed.toolCalls;
+        }
+        if (parsed.done && typeof parsed.reply === 'string' && parsed.reply) {
+          fullReply = parsed.reply;
+        }
+      } catch {
+        // ignore partial JSON
+      }
+    }
+  }
+
+  return { reply: fullReply.trim(), toolCalls };
+};
+
 export const handleUserMessageForAura = async (rawInput: string, actions: AuraAppActions): Promise<string> => {
   const input = rawInput.trim();
   if (!input) return '';
@@ -343,21 +423,36 @@ export const handleUserMessageForAura = async (rawInput: string, actions: AuraAp
       body: JSON.stringify(payload),
     });
 
-    const data = await res.json();
-    if (import.meta.env.DEV) {
-      console.debug('[AURA Raw Response]', data);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      appendAuraChat('error', `AURA Error: ${errData?.error || `Server error (${res.status})`}`);
+      return '';
     }
 
-    if (!res.ok || data?.error) {
-      const errMsg = data?.error || `Server error (${res.status})`;
-      appendAuraChat('error', `AURA Error: ${errMsg}`);
+    let streamMsgId: string | null = null;
+    let firstChunkFired = false;
+
+    const firstPass = await readAuraStream(res, (partial) => {
+      if (!firstChunkFired) {
+        firstChunkFired = true;
+        actions.onFirstChunk?.();
+      }
+      if (!streamMsgId) {
+        streamMsgId = appendAuraChat('aura', partial);
+      } else {
+        updateAuraChatMessage(streamMsgId, partial);
+      }
+    });
+
+    if (firstPass.error) {
+      appendAuraChat('error', `AURA Error: ${firstPass.error}`);
       return '';
     }
 
     // Handle structured tool calls from Gemini
-    if (Array.isArray(data?.toolCalls) && data.toolCalls.length > 0) {
+    if (firstPass.toolCalls.length > 0) {
       const collectedInlineActions: AuraInlineAction[] = [];
-      const toolResults = data.toolCalls.map((tc: { name: string; args: Record<string, unknown> }) => {
+      const toolResults = firstPass.toolCalls.map((tc) => {
         const exec = executeToolCall(tc.name, tc.args || {}, actions);
         if (exec.inlineActions) collectedInlineActions.push(...exec.inlineActions);
         if (import.meta.env.DEV) {
@@ -372,24 +467,43 @@ export const handleUserMessageForAura = async (rawInput: string, actions: AuraAp
         body: JSON.stringify({ prompt: input, liveState: buildLiveStateString(), history, toolResults }),
       });
 
-      const followUpData = await followUpRes.json();
-      if (!followUpRes.ok || followUpData?.error || !followUpData?.reply) {
-        const errMsg = followUpData?.error || 'Failed to finalize response after tool execution.';
-        appendAuraChat('error', `AURA Error: ${errMsg}`);
+      if (!followUpRes.ok) {
+        appendAuraChat('error', `AURA Error: Failed to finalize response (${followUpRes.status}).`);
         return '';
       }
 
-      appendAuraChat('aura', followUpData.reply, {
-        actions: collectedInlineActions.length > 0 ? collectedInlineActions : undefined,
+      let followUpMsgId: string | null = null;
+      let followUpFirstChunk = false;
+
+      const followUp = await readAuraStream(followUpRes, (partial) => {
+        if (!followUpFirstChunk) {
+          followUpFirstChunk = true;
+          actions.onFirstChunk?.();
+        }
+        if (!followUpMsgId) {
+          followUpMsgId = appendAuraChat('aura', partial);
+        } else {
+          updateAuraChatMessage(followUpMsgId, partial);
+        }
       });
-      speakAsAura(followUpData.reply, { interrupt: true });
-      return followUpData.reply;
+
+      if (!followUp.reply) {
+        appendAuraChat('error', 'AURA Error: Empty response after tool execution.');
+        return '';
+      }
+
+      if (followUpMsgId) {
+        updateAuraChatMessage(followUpMsgId, followUp.reply, {
+          actions: collectedInlineActions.length > 0 ? collectedInlineActions : undefined,
+        });
+      }
+      speakAsAura(followUp.reply, { interrupt: true });
+      return followUp.reply;
     }
 
-    if (typeof data?.reply === 'string' && data.reply.trim()) {
-      appendAuraChat('aura', data.reply);
-      speakAsAura(data.reply, { interrupt: true });
-      return data.reply;
+    if (firstPass.reply) {
+      speakAsAura(firstPass.reply, { interrupt: true });
+      return firstPass.reply;
     }
 
     appendAuraChat('error', 'AURA returned an unexpected empty response.');

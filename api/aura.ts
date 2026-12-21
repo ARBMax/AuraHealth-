@@ -173,7 +173,7 @@ Live Hospital State:
 ${liveState}`;
 
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
+    const streamResult = await ai.models.generateContentStream({
       model: 'gemini-3.5-flash-lite',
       contents: `${rollingHistory ? `Conversation so far:\n${rollingHistory}\n\n` : ''}Operator: "${prompt}"${toolResultsText}`,
       config: {
@@ -183,25 +183,33 @@ ${liveState}`;
       },
     });
 
-    const functionCalls = response.functionCalls;
-    if (functionCalls && functionCalls.length > 0) {
-      res.status(200).json({
-        toolCalls: functionCalls.map((fc) => ({
-          name: fc.name,
-          args: fc.args || {},
-        })),
-        raw: response.text || null,
-      });
-      return;
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+
+    let fullText = '';
+    const collectedToolCalls: { name: string; args: Record<string, unknown> }[] = [];
+
+    for await (const chunk of streamResult) {
+      if (chunk.functionCalls && chunk.functionCalls.length > 0) {
+        for (const fc of chunk.functionCalls) {
+          if (fc.name) {
+            collectedToolCalls.push({ name: fc.name, args: (fc.args as Record<string, unknown>) || {} });
+          }
+        }
+      }
+      if (chunk.text) {
+        fullText += chunk.text;
+        res.write(`data: ${JSON.stringify({ chunk: chunk.text })}\n\n`);
+      }
     }
 
-    const text = response.text?.trim();
-    if (!text) {
-      res.status(502).json({ error: 'Model returned an empty response.' });
-      return;
+    if (collectedToolCalls.length > 0) {
+      res.write(`data: ${JSON.stringify({ toolCalls: collectedToolCalls })}\n\n`);
     }
 
-    res.status(200).json({ reply: text, raw: text });
+    res.write(`data: ${JSON.stringify({ done: true, reply: fullText.trim() })}\n\n`);
+    res.end();
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown LLM error';
     console.error('Error in /api/aura:', err);

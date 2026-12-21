@@ -144,6 +144,7 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
       await handleUserMessageForAura(q, {
         setActiveTab: handleTabRoute,
         setIsDark: () => {},
+        onFirstChunk: () => setIsAnalyzing(false),
       });
     } finally {
       isSendingRef.current = false;

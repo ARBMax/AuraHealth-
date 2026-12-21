@@ -41,8 +41,11 @@ let pendingBriefing: string | null = null;
 let hasUnlockedAudio = false;
 
 let isListening = false;
+let isStarting = false;
 let liveConversationMode = false;
 let interimTranscript = '';
+let pendingFinalTranscript = '';
+let speechDebounceTimer: number | null = null;
 let micError: string | null = null;
 let recognitionInstance: SpeechRecognitionInstance | null = null;
 let utteranceHandler: ((finalText: string) => void) | null = null;
@@ -115,17 +118,34 @@ const pickVoice = (): SpeechSynthesisVoice | null => {
 const scheduleRecognitionResume = () => {
   if (typeof window === 'undefined') return;
   if (restartTimer) window.clearTimeout(restartTimer);
-  if (!liveConversationMode || isCurrentlySpeaking) return;
+  if (!liveConversationMode || isCurrentlySpeaking || isStarting || isListening) return;
 
   restartTimer = window.setTimeout(() => {
-    if (liveConversationMode && !isCurrentlySpeaking && !isListening) {
+    if (liveConversationMode && !isCurrentlySpeaking && !isListening && !isStarting) {
       startRecognitionSession();
     }
-  }, 260);
+  }, 250);
+};
+
+const flushPendingSpeech = (rec: SpeechRecognitionInstance) => {
+  const textToSend = pendingFinalTranscript.trim();
+  if (!textToSend) return;
+  pendingFinalTranscript = '';
+  interimTranscript = '';
+  try {
+    rec.stop();
+  } catch {
+    // ignore
+  }
+  isListening = false;
+  notifyVoiceState();
+  if (utteranceHandler) {
+    utteranceHandler(textToSend);
+  }
 };
 
 const startRecognitionSession = () => {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isStarting || isListening) return;
   const w = window as unknown as {
     SpeechRecognition?: SpeechRecognitionConstructor;
     webkitSpeechRecognition?: SpeechRecognitionConstructor;
@@ -138,6 +158,7 @@ const startRecognitionSession = () => {
     return;
   }
 
+  isStarting = true;
   try {
     if (recognitionInstance) {
       try {
@@ -153,6 +174,7 @@ const startRecognitionSession = () => {
     rec.lang = 'en-US';
 
     rec.onstart = () => {
+      isStarting = false;
       isListening = true;
       micError = null;
       notifyVoiceState();
@@ -172,43 +194,44 @@ const startRecognitionSession = () => {
         }
       }
 
+      if (finalChunk.trim()) {
+        pendingFinalTranscript += finalChunk;
+      }
       interimTranscript = interim.trim();
       notifyVoiceState();
 
-      const cleanedFinal = finalChunk.trim();
-      if (cleanedFinal) {
-        interimTranscript = '';
-        // Stop listening briefly while AURA processes & speaks so AURA doesn't hear itself
-        try {
-          rec.stop();
-        } catch {
-          // ignore
-        }
-        isListening = false;
-        notifyVoiceState();
-        if (utteranceHandler) {
-          utteranceHandler(cleanedFinal);
-        }
+      // 600ms end-of-speech debounce so voice queries submit promptly without cutting off pauses
+      if (pendingFinalTranscript.trim()) {
+        if (speechDebounceTimer) window.clearTimeout(speechDebounceTimer);
+        speechDebounceTimer = window.setTimeout(() => {
+          flushPendingSpeech(rec);
+        }, 600);
       }
     };
 
     rec.onerror = (event) => {
+      isStarting = false;
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        micError = 'Microphone permission denied. Please allow mic access in your browser.';
+        micError = 'Microphone permission denied (not-allowed). Allow mic access in browser settings.';
         liveConversationMode = false;
         isListening = false;
       } else if (event.error === 'audio-capture') {
-        micError = 'No microphone detected. Check your audio input device.';
+        micError = 'No microphone detected (audio-capture). Check your input device.';
         liveConversationMode = false;
         isListening = false;
-      } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        micError = `Mic reconnecting (${event.error})...`;
+      } else if (event.error === 'no-speech') {
+        micError = 'No speech detected — listening...';
+      } else if (event.error === 'network') {
+        micError = 'Speech network error — reconnecting...';
+      } else if (event.error !== 'aborted') {
+        micError = `Mic error: ${event.error}`;
       }
       interimTranscript = '';
       notifyVoiceState();
     };
 
     rec.onend = () => {
+      isStarting = false;
       isListening = false;
       interimTranscript = '';
       notifyVoiceState();
@@ -218,22 +241,9 @@ const startRecognitionSession = () => {
     };
 
     recognitionInstance = rec;
-    try {
-      rec.start();
-    } catch {
-      // Handle InvalidStateError if previous recognition is still winding down
-      window.setTimeout(() => {
-        if (liveConversationMode && !isCurrentlySpeaking && !isListening) {
-          try {
-            rec.start();
-          } catch {
-            isListening = false;
-            notifyVoiceState();
-          }
-        }
-      }, 300);
-    }
+    rec.start();
   } catch {
+    isStarting = false;
     isListening = false;
     notifyVoiceState();
   }
