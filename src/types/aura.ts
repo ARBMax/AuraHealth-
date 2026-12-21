@@ -5,7 +5,7 @@ export interface Doctor {
   badgeNumber?: string;
   name: string;
   title: string;
-  specialty: 'Trauma Surgery' | 'Emergency Medicine' | 'Critical Care Medicine' | 'Interventional Cardiology' | 'Hematology / Oncology' | 'Neurosurgery' | 'Pulmonology / Infection Control';
+  specialty: 'Trauma Surgery' | 'Emergency Medicine' | 'Critical Care Medicine' | 'Interventional Cardiology' | 'Cardiology' | 'Internal Medicine' | 'Hematology / Oncology' | 'Neurosurgery' | 'Pulmonology / Infection Control';
   status: 'Available' | 'Assigned / In Bay' | 'In Procedure / OR' | 'On Call';
   activeLocation: string;
   pager: string;
