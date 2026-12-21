@@ -29,6 +29,35 @@ export const DoctorAllocationView: React.FC<DoctorAllocationViewProps> = ({ isDa
     return () => window.removeEventListener('aura_ambulance_sync', sync);
   }, []);
 
+  // Sync auto-matched / pre-assigned patients for badge-enabled doctors (#800 / #801) to /api/doctor-assignments
+  useEffect(() => {
+    doctors.forEach((doc) => {
+      if (!doc.badgeNumber) return;
+      doc.currentPatientIds.forEach((patId) => {
+        const pat = patients.find((p) => p.id === patId);
+        if (!pat) return;
+        void fetch('/api/doctor-assignments', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: `AUTO-${doc.badgeNumber}-${pat.id}`,
+            badgeNumber: doc.badgeNumber,
+            doctorId: doc.id,
+            doctorName: doc.name,
+            specialty: doc.specialty,
+            patientId: pat.id,
+            patientName: pat.mrn,
+            caseLabel: `${pat.mrn} (${pat.gender}, ${pat.age}y) — ${pat.presentingComplaint}`,
+            urgency: pat.triageLevel <= 2 ? 'Critical' : 'Urgent',
+            rationale: `Auto-matched to ${doc.name} (${doc.specialty}).`,
+          }),
+        }).catch(() => {});
+      });
+    });
+    // Only sync initial auto-matched roster on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Quick Stats
   const totalDocs = doctors.length;
   const availableDocs = doctors.filter(d => d.status === 'Available').length;
