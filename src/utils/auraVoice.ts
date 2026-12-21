@@ -43,6 +43,7 @@ let hasUnlockedAudio = false;
 let isListening = false;
 let isStarting = false;
 let liveConversationMode = false;
+let isSleepMode = false;
 let interimTranscript = '';
 let pendingFinalTranscript = '';
 let speechDebounceTimer: number | null = null;
@@ -95,6 +96,7 @@ export const getAuraSpeechState = () => ({
   enabled: isVoiceEnabled(),
   listening: isListening,
   liveMode: liveConversationMode,
+  sleepMode: isSleepMode,
   interimText: interimTranscript,
   micError,
   micSupported: isSpeechRecognitionSupported(),
@@ -127,11 +129,33 @@ const scheduleRecognitionResume = () => {
   }, 250);
 };
 
+const WAKE_PHRASES = /\b(start listening|wake up|resume listening|listen again|hey aura|aura listen)\b/i;
+const SLEEP_PHRASES = /\b(stop listening|pause listening|go to sleep|stand by|aura sleep)\b/i;
+
 const flushPendingSpeech = (rec: SpeechRecognitionInstance) => {
   const textToSend = pendingFinalTranscript.trim();
   if (!textToSend) return;
   pendingFinalTranscript = '';
   interimTranscript = '';
+
+  // Voice-activated sleep/standby mode
+  if (!isSleepMode && SLEEP_PHRASES.test(textToSend)) {
+    isSleepMode = true;
+    notifyVoiceState();
+    speakAsAura("Standing by. Say 'start listening' whenever you need me.", { interrupt: true });
+    return;
+  }
+
+  // Voice-activated wake-up from standby
+  if (isSleepMode) {
+    if (WAKE_PHRASES.test(textToSend)) {
+      isSleepMode = false;
+      notifyVoiceState();
+      speakAsAura("I'm listening.", { interrupt: true });
+    }
+    return;
+  }
+
   try {
     rec.stop();
   } catch {
@@ -253,6 +277,7 @@ export const startLiveVoiceConversation = () => {
   hasUnlockedAudio = true;
   micError = null;
   liveConversationMode = true;
+  isSleepMode = false;
   if (!isVoiceEnabled()) {
     setVoiceEnabled(true);
   }
@@ -268,6 +293,7 @@ export const startLiveVoiceConversation = () => {
 
 export const stopLiveVoiceConversation = () => {
   liveConversationMode = false;
+  isSleepMode = false;
   isListening = false;
   interimTranscript = '';
   if (restartTimer) {

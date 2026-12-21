@@ -108,7 +108,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <MicOff className="w-3.5 h-3.5" />
               )}
               <span className="hidden sm:inline">
-                {speechState.liveMode ? (speechState.listening ? 'LISTENING' : 'LIVE MIC') : 'Talk to AURA'}
+                {speechState.liveMode
+                  ? speechState.sleepMode
+                    ? 'STANDBY'
+                    : speechState.listening
+                      ? 'LISTENING'
+                      : 'LIVE MIC'
+                  : 'Talk to AURA'}
               </span>
             </button>
           )}
@@ -179,10 +185,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span className="font-bold text-[#D4A373] shrink-0">YOU:</span>
               <span className="truncate max-w-4xl italic">{speechState.interimText}</span>
             </>
+          ) : speechState.sleepMode ? (
+            <>
+              <span className="h-2 w-2 rounded-full bg-[#D4A373] shrink-0" />
+              <span>AURA Standby — Say &ldquo;Start listening&rdquo; or &ldquo;Wake up&rdquo; to resume</span>
+            </>
           ) : (
             <>
               <span className="h-2 w-2 rounded-full bg-[#F5A623] animate-pulse shrink-0" />
-              <span>AURA Live Mic Active — Speak anytime (e.g., &ldquo;Open EMS&rdquo;, &ldquo;Show beds&rdquo;, &ldquo;What is AURA?&rdquo;)</span>
+              <span>AURA Live Mic Active — Say &ldquo;Stop listening&rdquo; to pause anytime</span>
             </>
           )}
         </div>
