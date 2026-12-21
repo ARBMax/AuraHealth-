@@ -1,5 +1,6 @@
 import { Doctor } from '../types/aura';
 import { initialDoctors } from '../data/mockDoctorData';
+import { loadLiveBeds, saveLiveBeds } from './resourceStore';
 
 export type AssignmentMode = 'manual' | 'assist' | 'autopilot';
 
@@ -262,6 +263,31 @@ export const executeDoctorAssignment = (params: {
 
   const currentAudit = loadAssignmentAudit();
   saveAssignmentAudit([entry, ...currentAudit]);
+
+  // Reflect the assigned doctor's name directly on the matching bed (if caseLabel mentions a bed ID)
+  try {
+    const beds = loadLiveBeds();
+    const upperLabel = params.caseLabel.toUpperCase();
+    let bedMatched = false;
+    const updatedBeds = beds.map((b) => {
+      if (upperLabel.includes(b.id.toUpperCase())) {
+        bedMatched = true;
+        const basePatient = b.patientName && !b.patientName.includes(target.name)
+          ? b.patientName
+          : params.caseLabel;
+        return {
+          ...b,
+          status: 'Occupied' as const,
+          patientName: basePatient.includes(target.name) ? basePatient : `${basePatient} · ${target.name}`,
+          patientId: b.patientId || caseToken,
+        };
+      }
+      return b;
+    });
+    if (bedMatched) saveLiveBeds(updatedBeds);
+  } catch {
+    // ignore bed sync errors
+  }
 
   // Sync to /api/doctor-assignments for AuraHealth-doctor app (e.g., Badge #800 / #801)
   if (target.badgeNumber) {

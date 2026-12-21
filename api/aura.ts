@@ -173,15 +173,24 @@ Live Hospital State:
 ${liveState}`;
 
     const ai = new GoogleGenAI({ apiKey });
-    const streamResult = await ai.models.generateContentStream({
+    const requestPayload = {
       model: 'gemini-3.5-flash-lite',
       contents: `${rollingHistory ? `Conversation so far:\n${rollingHistory}\n\n` : ''}Operator: "${prompt}"${toolResultsText}`,
       config: {
         systemInstruction,
-        maxOutputTokens: 180,
+        maxOutputTokens: 320,
         ...(toolResults.length === 0 ? { tools: [{ functionDeclarations: auraTools }] } : {}),
       },
-    });
+    };
+
+    let streamResult;
+    try {
+      streamResult = await ai.models.generateContentStream(requestPayload);
+    } catch {
+      // Single quick retry for transient Gemini API glitches
+      await new Promise((r) => setTimeout(r, 400));
+      streamResult = await ai.models.generateContentStream(requestPayload);
+    }
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -213,6 +222,11 @@ ${liveState}`;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown LLM error';
     console.error('Error in /api/aura:', err);
-    res.status(500).json({ error: message });
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ error: message, done: true })}\n\n`);
+      res.end();
+    } else {
+      res.status(500).json({ error: message });
+    }
   }
 }
