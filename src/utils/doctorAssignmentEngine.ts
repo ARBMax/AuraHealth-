@@ -30,8 +30,8 @@ export interface ScoredDoctorCandidate {
 }
 
 const MODE_KEY = 'aura_assignment_mode_v1';
-const AUDIT_KEY = 'aura_assignment_audit_v1';
-const DOCTORS_STATE_KEY = 'aura_doctors_live_v1';
+const AUDIT_KEY = 'aura_assignment_audit_v2';
+const DOCTORS_STATE_KEY = 'aura_doctors_live_v2';
 
 export const getAssignmentMode = (): AssignmentMode => {
   try {
@@ -289,14 +289,16 @@ export const executeDoctorAssignment = (params: {
     // ignore bed sync errors
   }
 
-  // Sync to /api/doctor-assignments for AuraHealth-doctor app (e.g., Badge #800 / #801)
-  if (target.badgeNumber) {
+  // Sync to /api/doctor-assignments for AuraHealth-doctor app (Badge #800 / #801)
+  const badgeToSync =
+    target.badgeNumber || (target.id === 'DOC-01' ? '800' : target.id === 'DOC-02' ? '801' : '');
+  if (badgeToSync) {
     void fetch('/api/doctor-assignments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id: entry.id,
-        badgeNumber: target.badgeNumber,
+        badgeNumber: badgeToSync,
         doctorId: target.id,
         doctorName: target.name,
         specialty: target.specialty,
@@ -305,7 +307,7 @@ export const executeDoctorAssignment = (params: {
         urgency: entry.urgency,
         rationale: entry.rationale,
       }),
-    }).catch(() => {});
+    }).catch((err) => console.error('Failed to sync assignment to /api/doctor-assignments:', err));
   }
 
   return entry;
