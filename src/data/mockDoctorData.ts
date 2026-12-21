@@ -35,7 +35,7 @@ export const initialDoctors: Doctor[] = [
   },
   {
     id: "DOC-03",
-    name: "Dr. Sarah Chen",
+    name: "Dr. Maya Lin",
     title: "MD, FACC",
     specialty: "Interventional Cardiology",
     status: "Available",
