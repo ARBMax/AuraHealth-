@@ -179,7 +179,6 @@ ${liveState}`;
       config: {
         systemInstruction,
         maxOutputTokens: 180,
-        thinkingConfig: { thinkingBudget: 0 },
         ...(toolResults.length === 0 ? { tools: [{ functionDeclarations: auraTools }] } : {}),
       },
     });
