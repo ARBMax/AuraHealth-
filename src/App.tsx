@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ActiveTab } from './types/aura';
 import { Navbar } from './components/Navbar';
+import { OSSidebar } from './components/OSSidebar';
 import { SystemArchitectureView } from './components/SystemArchitectureView';
 import { PatientOperationsView } from './components/PatientOperationsView';
 import { CommandCenterView } from './components/CommandCenterView';
@@ -17,6 +18,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('command_center');
   const [copied, setCopied] = useState<boolean>(false);
   const [isDark, setIsDark] = useState<boolean>(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -136,9 +138,18 @@ export default function App() {
         toggleTheme={() => setIsDark(!isDark)}
       />
 
-      {/* Main Operational Stage with Smooth View Transition */}
-      <main className="flex-1 pb-16">
-        <div key={activeTab} className="aura-view-enter">
+      {/* OS Shell: Left Module Column + Main Operational Viewport */}
+      <div className="flex-1 flex flex-col md:flex-row min-h-0">
+        <OSSidebar
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          isDark={isDark}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        />
+
+        <main className="flex-1 min-w-0 pb-12 overflow-y-auto">
+          <div key={activeTab} className="aura-view-enter">
           {activeTab === 'command_center' && (
           <CommandCenterView 
             isDark={isDark} 
@@ -171,8 +182,9 @@ export default function App() {
           {activeTab === 'specs' && (
             <SystemArchitectureView isDark={isDark} />
           )}
-        </div>
-      </main>
+          </div>
+        </main>
+      </div>
 
       {/* Production Clinical Footer */}
       <footer className={`border-t px-6 py-5 text-xs font-mono transition-colors ${
